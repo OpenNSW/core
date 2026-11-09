@@ -88,8 +88,7 @@ func (tm *TaskManager) SaveDraft(ctx context.Context, taskID, stepID string, pay
 		extPayload = make(map[string]any)
 	}
 	extPayload[CommandVar] = stepTemplate.Draft.Command
-	preResumeRecord := record.DeepCopy()
-	if err := tm.runExtensions(ctx, &preResumeRecord, types.PhasePreResume, stepTemplate.Extensions, extPayload, true); err != nil {
+	if err := tm.fire(ctx, types.PhasePreResume, record, extPayload, stepTemplate.Extensions); err != nil {
 		return err
 	}
 
