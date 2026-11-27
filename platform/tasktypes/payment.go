@@ -15,6 +15,7 @@ import (
 
 	"github.com/OpenNSW/core/payment"
 	paymentref "github.com/OpenNSW/core/platform/payment"
+	"github.com/OpenNSW/core/taskflow/orchestrator"
 	coreplugins "github.com/OpenNSW/core/taskflow/plugins"
 	"github.com/shopspring/decimal"
 )
@@ -32,6 +33,10 @@ type PaymentPlugin struct {
 // stopgap until checkouts follow such changes.
 // TODO(OpenNSW/nsw-srilanka#899): follow fee changes and drop the lifetime.
 const referenceLifetime = 365 * 24 * time.Hour
+
+// referenceNumberKey is where Execute stores the checkout's reference in the step's output,
+// and where Resume reads it back.
+const referenceNumberKey = "reference_number"
 
 // NewPaymentPlugin builds the PAYMENT plugin, which opens checkouts through
 // paymentService. paymentService must be non-nil.
@@ -160,7 +165,7 @@ func (p *PaymentPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 
 		pData := map[string]any{
 			"session_id":       resp.SessionID,
-			"reference_number": resp.ReferenceNumber,
+			referenceNumberKey: resp.ReferenceNumber,
 			"amount":           amount.String(),
 			"currency":         currency,
 			"selected_method":  selectedMethod,
@@ -176,6 +181,41 @@ func (p *PaymentPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 
 	// Suspend the workflow until the payment gateway's webhook arrives
 	return ErrSuspended
+}
+
+var _ coreplugins.Resumer = (*PaymentPlugin)(nil)
+
+// Resume closes the step's checkout when the payer leaves the step with paymentref.CancelCommand,
+// and completes the step with the outcome built here. Any other command, such as the webhook's
+// submit, passes through unchanged.
+func (p *PaymentPlugin) Resume(ctx pluginContext, _ json.RawMessage, payload map[string]any) (map[string]any, error) {
+	if command, _ := payload[orchestrator.CommandVar].(string); command != paymentref.CancelCommand {
+		return payload, nil
+	}
+
+	// The reference comes from the step's own data, never from the request, so a client
+	// can't cancel another step's checkout.
+	stepData, _ := ctx.Record.Data[ctx.OutputNamespace].(map[string]any)
+	ref, _ := stepData[referenceNumberKey].(string)
+	if ref == "" {
+		return nil, errors.New("payment: the step holds no checkout to cancel")
+	}
+	token, err := coreplugins.CallbackToken(ctx.Record)
+	if err != nil {
+		return nil, fmt.Errorf("payment: %w", err)
+	}
+	if err := p.paymentService.CancelCheckoutSession(ctx.Context, payment.CancelCheckoutRequest{
+		ReferenceNumber: ref,
+		CallbackToken:   token,
+	}); err != nil {
+		return nil, fmt.Errorf("payment: cancel checkout %s: %w", ref, err)
+	}
+
+	// The client's payload is dropped, so it can't complete the step as paid.
+	return map[string]any{
+		"payment_status":   "cancelled",
+		referenceNumberKey: ref,
+	}, nil
 }
 
 // buildPaymentMetadata assembles the metadata persisted with the transaction:
