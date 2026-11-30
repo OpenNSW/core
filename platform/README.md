@@ -35,3 +35,5 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`payment`](payment/README.md) | Connects `core/payment` to the task engine and to `refid` |
 | [`filefields`](filefields/README.md) | Reads and rewrites the file fields a task's render config declares |
 | [`renderer`](renderer/README.md) | UI projectors for the platform's task types, such as the payment instructions |
+| `caseflow` | Starts and records the workflows (flows) of a long-lived case, including flows another system starts over HTTP |
+| `caseparty` | Records which organizational unit holds which role on a case |
