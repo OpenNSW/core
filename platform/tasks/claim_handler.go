@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 package tasks
 
 import (
@@ -12,10 +15,10 @@ import (
 	"github.com/OpenNSW/core/httputil"
 	"github.com/OpenNSW/core/platform/audit"
 	"github.com/OpenNSW/core/platform/taskauthz"
+	"github.com/OpenNSW/core/platform/tasks/readauthz"
 	"github.com/OpenNSW/core/taskflow/orchestrator"
 	"github.com/OpenNSW/core/taskflow/renderer/zoneview"
 	"github.com/OpenNSW/core/taskflow/store"
-	"github.com/OpenNSW/nsw-srilanka/internal/tasks/readauthz"
 )
 
 const (

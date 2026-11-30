@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package authz provides the task-step authorization extension: a
 // PRE_RESUME policy gate that decides whether the caller may run a command on a
 // task at its current state.

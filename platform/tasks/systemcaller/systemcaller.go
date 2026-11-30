@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package systemcaller lets this service's own in-process code complete task steps
 // as the system principal (taskauthz.KindSystem).
 //

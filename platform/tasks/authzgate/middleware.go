@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package authzgate is Layer 1 of task authorization: an HTTP middleware for the
 // task routes that reads the caller's identity and attaches a taskauthz.Input,
 // including a lazy case-ownership resolver, to the request context. Reading,
@@ -20,8 +23,8 @@ import (
 	"net/http"
 
 	"github.com/OpenNSW/core/platform/authn"
+	"github.com/OpenNSW/core/platform/caseparty"
 	"github.com/OpenNSW/core/platform/taskauthz"
-	"github.com/OpenNSW/nsw-srilanka/internal/caseparty"
 )
 
 // CaseRoles reports the logical roles any of parties holds on case caseID, the case a

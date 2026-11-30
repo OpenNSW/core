@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package readauthz decides whether a caller may read a task, and resolves the
 // per-role claims that shape what they see inside it.
 //

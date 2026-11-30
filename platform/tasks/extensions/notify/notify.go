@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package notify provides the task-completion notification extension:
 // a send-only side-effect that dispatches an email or SMS through the core
 // notification.Manager when a workflow step completes.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package tasks hosts the HTTP surface of the core/taskflow task orchestrator.
 package tasks
 
@@ -19,12 +22,12 @@ import (
 	"github.com/OpenNSW/core/platform/securitylog"
 	"github.com/OpenNSW/core/platform/storage/fileaccess"
 	"github.com/OpenNSW/core/platform/taskauthz"
+	taskauthzext "github.com/OpenNSW/core/platform/tasks/extensions/authz"
+	"github.com/OpenNSW/core/platform/tasks/readauthz"
 	"github.com/OpenNSW/core/taskflow/callbacktoken"
 	"github.com/OpenNSW/core/taskflow/orchestrator"
 	"github.com/OpenNSW/core/taskflow/renderer/zoneview"
 	"github.com/OpenNSW/core/taskflow/store"
-	taskauthzext "github.com/OpenNSW/nsw-srilanka/internal/tasks/extensions/authz"
-	"github.com/OpenNSW/nsw-srilanka/internal/tasks/readauthz"
 )
 
 const (
