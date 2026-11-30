@@ -4,9 +4,13 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"strings"
 
 	"github.com/OpenNSW/core/remote"
 )
@@ -77,10 +81,11 @@ func (p *SOAPCallPlugin) Execute(ctx PluginContext, configRaw json.RawMessage) e
 	}
 
 	var resp *remote.RawResponse
-	envelope, callErr := p.interpreter.BuildEnvelope(cfg.Operation, ctx.Inputs)
+	envelope, envelopeErr := p.interpreter.BuildEnvelope(cfg.Operation, ctx.Inputs)
+	callErr := envelopeErr
 	if callErr == nil {
 		req := remote.Request{
-			Method: "POST",
+			Method: http.MethodPost,
 			Path:   cfg.Path,
 			Body: remote.RawBody{
 				Data:        []byte(envelope),
@@ -108,11 +113,41 @@ func (p *SOAPCallPlugin) Execute(ctx PluginContext, configRaw json.RawMessage) e
 	}
 
 	if callErr != nil {
-		slog.WarnContext(ctx.Context, "soap_call: call failed", "task_id", ctx.Record.TaskID, "service_id", cfg.ServiceID, "operation", cfg.Operation, "error", callErr)
+		// The record carries the error's kind, not its text: a transport
+		// error's text can hold the full URL, query string included.
+		errType := "build"
+		if envelopeErr == nil {
+			errType = soapErrorType(callErr)
+		}
+		slog.ErrorContext(ctx.Context, "soap_call: call failed", "task_id", ctx.Record.TaskID, "service_id", cfg.ServiceID, "operation", cfg.Operation,
+			"http.request.method", http.MethodPost, "url.path", soapPath(cfg.Path), "error.type", errType)
 	} else {
 		slog.InfoContext(ctx.Context, "soap_call: call completed", "task_id", ctx.Record.TaskID, "service_id", cfg.ServiceID, "operation", cfg.Operation, "status", rawStatus(resp))
 	}
 	return nil
+}
+
+// soapErrorType names the kind of a failed send. A non-2xx answer is a
+// response, not an error, so it never reaches here.
+func soapErrorType(err error) string {
+	switch {
+	case errors.Is(err, remote.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, remote.ErrRequestFailed):
+		return "transport"
+	default:
+		return "_OTHER"
+	}
+}
+
+// soapPath is the configured path without any query string or fragment.
+func soapPath(path string) string {
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		return path[:i]
+	}
+	return path
 }
 
 func rawStatus(resp *remote.RawResponse) int {
