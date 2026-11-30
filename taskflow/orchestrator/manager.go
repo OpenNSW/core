@@ -451,16 +451,21 @@ func (tm *TaskManager) CompleteTaskStepByToken(ctx context.Context, token string
 	return tm.CompleteTaskStep(ctx, taskID, stepID, payload)
 }
 
+// resumeCompletionTimeout bounds the steps that follow a plugin's Resume (completing the step and
+// recording it). They run without the caller's cancellation, so this is their only limit.
+const resumeCompletionTimeout = 30 * time.Second
+
 // resume hands the call that resumes the step to the step's plugin when it implements
 // plugins.Resumer, and returns the payload the step completes with. The call's command is kept.
-func (tm *TaskManager) resume(ctx context.Context, record store.TaskRecord, stepTemplate types.StepTemplate, payload map[string]any) (map[string]any, error) {
+// The bool reports whether the plugin's Resumer ran.
+func (tm *TaskManager) resume(ctx context.Context, record store.TaskRecord, stepTemplate types.StepTemplate, payload map[string]any) (map[string]any, bool, error) {
 	plugin, ok := tm.pluginsRegistry.Get(stepTemplate.PluginType)
 	if !ok {
-		return nil, fmt.Errorf("unregistered plugin type %q", stepTemplate.PluginType)
+		return nil, false, fmt.Errorf("unregistered plugin type %q", stepTemplate.PluginType)
 	}
 	resumer, ok := plugin.(plugins.Resumer)
 	if !ok {
-		return payload, nil
+		return payload, false, nil
 	}
 	recordCopy := record.DeepCopy()
 	resumed, err := resumer.Resume(plugins.PluginContext{
@@ -469,7 +474,7 @@ func (tm *TaskManager) resume(ctx context.Context, record store.TaskRecord, step
 		OutputNamespace: stepTemplate.OutputNamespace,
 	}, stepTemplate.PluginProperties, deepcopy.Map(payload))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if resumed == nil {
 		resumed = make(map[string]any, 1)
@@ -479,7 +484,7 @@ func (tm *TaskManager) resume(ctx context.Context, record store.TaskRecord, step
 	} else {
 		delete(resumed, CommandVar)
 	}
-	return resumed, nil
+	return resumed, true, nil
 }
 
 // CompleteTaskStep is the public API for external clients or portals to submit form/interaction
@@ -497,7 +502,9 @@ func (tm *TaskManager) resume(ctx context.Context, record store.TaskRecord, step
 //  3. The step's plugin, when it implements plugins.Resumer, gets copies of the record and the
 //     payload and returns the payload the step completes with; the call's command is kept. Its
 //     error rejects the call. Unlike the extensions it may have side effects, so it must be
-//     idempotent: it runs before step 5 decides whether this call completes the step.
+//     idempotent: it runs before step 5 decides whether this call completes the step. Once it has
+//     run, steps 4 to 6 no longer stop when the caller hangs up, and are bounded by
+//     resumeCompletionTimeout.
 //  4. The submission is prepared: it is confined to the step's OutputNamespace and stripped of
 //     system keys.
 //  5. The step's Temporal Activity is completed. Exactly one caller wins; a step that is not
@@ -551,9 +558,16 @@ func (tm *TaskManager) CompleteTaskStep(ctx context.Context, taskID, stepID stri
 		return err
 	}
 
-	payload, err = tm.resume(ctx, record, stepTemplate, payload)
+	payload, resumed, err := tm.resume(ctx, record, stepTemplate, payload)
 	if err != nil {
 		return fmt.Errorf("resume step %q of task %s: %w", stepID, taskID, err)
+	}
+	if resumed {
+		// The plugin may have acted (closed a checkout, say). The caller hanging up must not stop
+		// the step it acted for from completing, so finish on a context the request can't cancel.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), resumeCompletionTimeout)
+		defer cancel()
 	}
 
 	data := tm.submissionData(ctx, record, stepTemplate, payload)
