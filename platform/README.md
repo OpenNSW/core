@@ -43,3 +43,5 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`tasks/extensions/authz`](tasks/extensions/authz/README.md) | A task extension that decides whether the caller may run a command on a task at its current state |
 | [`tasks/extensions/notify`](tasks/extensions/notify/README.md) | A task extension that sends an email or SMS when a workflow step completes |
 | `tasks/systemcaller` | Completes task steps as the system principal, for code in the service itself |
+| `workflowadmin` | The admin view of a deployment's workflows: a workflow's engine state, and resolving or force-parking a step |
+| `agency` | An officer's view of the cases their organizational unit owns, and of the tasks on them their roles can read |
