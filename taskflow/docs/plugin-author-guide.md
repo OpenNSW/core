@@ -234,6 +234,7 @@ func (p *PaymentPlugin) Resume(ctx plugins.PluginContext, _ json.RawMessage, pay
         return payload, nil
     }
     // What Execute stored when it opened the checkout, under the step's output namespace.
+    // A client can overwrite this slot with a draft, so it is not trusted alone (see below).
     stepData, _ := ctx.Record.Data[ctx.OutputNamespace].(map[string]any)
     ref, _ := stepData["reference_number"].(string)
     if ref == "" {
@@ -253,6 +254,8 @@ func (p *PaymentPlugin) Resume(ctx plugins.PluginContext, _ json.RawMessage, pay
 ```
 
 A plugin that can't rely on authz for a command should build that command's outcome itself, as the `cancel` branch does.
+
+The step's output namespace is writable by the client: if the step's template enables drafts, `SaveDraft` replaces the whole slot with what the client sends. The example acts on a reference read from it, which is safe only because the real payment plugin also sends the step's callback token (`plugins.CallbackToken(ctx.Record)`), and the payment service refuses to cancel a checkout opened with a different token. Don't enable drafts on a step like this, and don't let `Resume` act on data from the slot that nothing else checks.
 
 The orchestrator detects the interface with a type assertion, so a plugin without `Resume` behaves exactly as before.
 
