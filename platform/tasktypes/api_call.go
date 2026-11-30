@@ -6,10 +6,12 @@ package tasktypes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -318,15 +320,72 @@ func (p *APICallPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 		ctx.Record.Data[ns] = out
 	}
 
-	if accepted {
+	switch {
+	case accepted:
 		if rec, ok := p.interpreter.(DispatchRecorder); ok {
 			recordDispatch(ctx.Context, rec, ctx.Record.TaskID, ctx.Record.CaseID, ctx.Record.ParentWorkflowID, out, recordDispatchBackoff)
 		}
-		slog.Info("api_call: request accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID)
-	} else {
-		slog.Warn("api_call: request not accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID, "callErr", callErr, "result", out)
+		slog.InfoContext(ctx.Context, "api_call: request accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID)
+	case callErr != nil:
+		// The record carries the error's kind and status, not its text: a
+		// non-2xx error's text is the response body, and a transport error's
+		// text can hold the full URL, query string included.
+		attrs := []any{
+			"taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID,
+			"http.request.method", requestMethod(p.interpreter, method), "url.path", pathOnly(path),
+		}
+		slog.ErrorContext(ctx.Context, "api_call: request failed", append(attrs, callErrorAttrs(callErr)...)...)
+	default:
+		// The service answered with a 2xx that the interpreter read as a
+		// rejection: a business outcome, recorded in the task's data.
+		slog.WarnContext(ctx.Context, "api_call: request not accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID, "result", out)
 	}
 	return nil
+}
+
+// requestMethod is the method the call is sent with: a multipart submission
+// is always a POST.
+func requestMethod(interp Interpreter, method string) string {
+	if _, ok := interp.(MultipartInterpreter); ok {
+		return http.MethodPost
+	}
+	return method
+}
+
+// pathOnly drops any query string or fragment from a request path.
+func pathOnly(path string) string {
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		return path[:i]
+	}
+	return path
+}
+
+// callErrorAttrs describes a failed call for a log record without the
+// error's text. error.type is the response status code for a non-2xx answer,
+// following OpenTelemetry's convention, and otherwise the kind of failure.
+func callErrorAttrs(err error) []any {
+	var remoteErr *remote.RemoteError
+	if errors.As(err, &remoteErr) {
+		return []any{"http.response.status_code", remoteErr.StatusCode, "error.type", strconv.Itoa(remoteErr.StatusCode)}
+	}
+	return []any{"error.type", callErrorType(err)}
+}
+
+func callErrorType(err error) string {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, remote.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, remote.ErrRequestFailed):
+		return "transport"
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+		return "decode"
+	default:
+		return "_OTHER"
+	}
 }
 
 // callMultipart assembles and sends a multipart/form-data submission. A
