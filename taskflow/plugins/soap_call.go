@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/OpenNSW/core/remote"
@@ -142,8 +143,17 @@ func soapErrorType(err error) string {
 	}
 }
 
-// soapPath is the configured path without any query string or fragment.
+// soapPath is the path of the configured path or absolute URL, without any
+// query string, fragment, scheme, host or userinfo, since those can carry
+// credentials. An absolute URL that does not parse yields "".
 func soapPath(path string) string {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		u, err := url.Parse(path)
+		if err != nil {
+			return ""
+		}
+		return u.Path
+	}
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		return path[:i]
 	}

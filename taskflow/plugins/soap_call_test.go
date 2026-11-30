@@ -211,3 +211,16 @@ func TestSOAPPath(t *testing.T) {
 	assert.Equal(t, "/ws", soapPath("/ws#x"))
 	assert.Equal(t, "", soapPath(""))
 }
+
+func TestSOAPPath_AbsoluteURLLogsOnlyThePath(t *testing.T) {
+	assert.Equal(t, "/ws", soapPath("https://user:pass@customs.example:8443/ws?wsdl=x#frag"))
+	assert.Equal(t, "/ws/Submit", soapPath("http://user:pass@customs.example/ws/Submit?token=x"))
+	assert.Equal(t, "", soapPath("https://user:pass@customs.example?token=x"))
+}
+
+func TestSOAPPath_MalformedAbsoluteURLLogsNothingOfIt(t *testing.T) {
+	// A non-numeric port fails to parse.
+	raw := "https://user:pass@customs.example:bad-port/ws?token=x"
+
+	assert.Equal(t, "", soapPath(raw))
+}

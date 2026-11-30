@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -295,9 +296,17 @@ func (p *APICallPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 	}
 
 	var resp map[string]any
-	var callErr error
+	var callErr, buildErr error
 	if mp, ok := p.interpreter.(MultipartInterpreter); ok {
-		callErr = p.callMultipart(ctx, mp, path, cfg, &resp)
+		// A failure to assemble the body is handed to the interpreter as the
+		// call's error, so it reports it to the applicant through the same
+		// path as a rejection, and nothing reaches the service.
+		var parts []remote.Part
+		parts, buildErr = mp.BuildParts(ctx.Context, ctx.Inputs)
+		callErr = buildErr
+		if buildErr == nil {
+			callErr = p.callMultipart(ctx, mp, path, cfg, parts, &resp)
+		}
 	} else {
 		req := remote.Request{
 			Method:  method,
@@ -334,7 +343,14 @@ func (p *APICallPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 			"taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID,
 			"http.request.method", requestMethod(p.interpreter, method), "url.path", pathOnly(path),
 		}
-		slog.ErrorContext(ctx.Context, "api_call: request failed", append(attrs, callErrorAttrs(callErr)...)...)
+		if buildErr != nil {
+			// Whatever a build error wraps (a storage timeout, say), the
+			// request was never sent.
+			attrs = append(attrs, "error.type", "build")
+		} else {
+			attrs = append(attrs, callErrorAttrs(callErr)...)
+		}
+		slog.ErrorContext(ctx.Context, "api_call: request failed", attrs...)
 	default:
 		// The service answered with a 2xx that the interpreter read as a
 		// rejection: a business outcome, recorded in the task's data.
@@ -352,8 +368,17 @@ func requestMethod(interp Interpreter, method string) string {
 	return method
 }
 
-// pathOnly drops any query string or fragment from a request path.
+// pathOnly is the path of a request path or absolute URL, without any
+// query string, fragment, scheme, host or userinfo, since those can carry
+// credentials. An absolute URL that does not parse yields "".
 func pathOnly(path string) string {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		u, err := url.Parse(path)
+		if err != nil {
+			return ""
+		}
+		return u.Path
+	}
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		return path[:i]
 	}
@@ -381,22 +406,18 @@ func callErrorType(err error) string {
 		return "canceled"
 	case errors.Is(err, remote.ErrRequestFailed):
 		return "transport"
-	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+	// An empty or truncated body reads as io.EOF or io.ErrUnexpectedEOF,
+	// whatever the status: the client decodes the body before checking it.
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return "decode"
 	default:
 		return "_OTHER"
 	}
 }
 
-// callMultipart assembles and sends a multipart/form-data submission. A
-// failure to assemble the body is returned rather than sent, so the
-// interpreter reports it to the applicant through the same path as a rejection —
-// nothing reaches the service in that case.
-func (p *APICallPlugin) callMultipart(ctx pluginContext, mp MultipartInterpreter, path string, cfg apiCallConfig, resp *map[string]any) error {
-	parts, err := mp.BuildParts(ctx.Context, ctx.Inputs)
-	if err != nil {
-		return err
-	}
+// callMultipart sends parts as a multipart/form-data submission.
+func (p *APICallPlugin) callMultipart(ctx pluginContext, mp MultipartInterpreter, path string, cfg apiCallConfig, parts []remote.Part, resp *map[string]any) error {
 	return p.manager.Call(ctx.Context, cfg.ServiceID, remote.Request{
 		Method:  http.MethodPost,
 		Path:    path,

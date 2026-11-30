@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -100,11 +101,14 @@ func (queryInterpreter) Interpret(callErr error, resp map[string]any) (bool, map
 	return ok, map[string]any{"ok": ok}
 }
 
-// partsErrInterpreter fails to assemble its multipart body.
-type partsErrInterpreter struct{ queryInterpreter }
+// partsErrInterpreter fails to assemble its multipart body with err.
+type partsErrInterpreter struct {
+	queryInterpreter
+	err error
+}
 
-func (partsErrInterpreter) BuildParts(context.Context, map[string]any) ([]remote.Part, error) {
-	return nil, errors.New("attachment missing")
+func (p partsErrInterpreter) BuildParts(context.Context, map[string]any) ([]remote.Part, error) {
+	return nil, p.err
 }
 
 func newAPIService(t *testing.T, handler http.HandlerFunc) *remote.Manager {
@@ -184,21 +188,35 @@ func TestAPICall_LogsATransportFailureAtError(t *testing.T) {
 }
 
 func TestAPICall_LogsAMultipartBuildFailureAtError(t *testing.T) {
-	logs := captureAPILogs(t)
-	var called atomic.Bool
-	mgr := newAPIService(t, func(w http.ResponseWriter, _ *http.Request) { called.Store(true) })
-	ctx := apiCallContext()
+	// A build error reads "build" whatever it wraps: a storage timeout while
+	// fetching an attachment is not a timeout of the call.
+	cases := map[string]error{
+		"plain":           errors.New("attachment missing"),
+		"wrapped timeout": fmt.Errorf("fetch attachment: %w", context.DeadlineExceeded),
+		"remote timeout":  fmt.Errorf("fetch attachment: %w", remote.ErrTimeout),
+	}
+	for name, buildErr := range cases {
+		t.Run(name, func(t *testing.T) {
+			logs := captureAPILogs(t)
+			var called atomic.Bool
+			mgr := newAPIService(t, func(w http.ResponseWriter, _ *http.Request) { called.Store(true) })
+			ctx := apiCallContext()
 
-	err := NewAPICallPluginWithInterpreter(mgr, partsErrInterpreter{}).Execute(ctx,
-		json.RawMessage(`{"service_id": "agency", "method": "GET", "path": "/submit?draft=1"}`))
+			err := NewAPICallPluginWithInterpreter(mgr, partsErrInterpreter{err: buildErr}).Execute(ctx,
+				json.RawMessage(`{"service_id": "agency", "method": "GET", "path": "/submit?draft=1"}`))
 
-	require.NoError(t, err)
-	assert.False(t, called.Load(), "nothing is sent when the body cannot be built")
-	errs := atLevel(logs.records(t, "api_call:"), "ERROR")
-	require.Len(t, errs, 1)
-	assert.Equal(t, http.MethodPost, errs[0]["http.request.method"])
-	assert.Equal(t, "/submit", errs[0]["url.path"])
-	assert.Equal(t, "_OTHER", errs[0]["error.type"])
+			require.NoError(t, err)
+			assert.False(t, called.Load(), "nothing is sent when the body cannot be built")
+			assert.Equal(t, map[string]any{"error": buildErr.Error()}, ctx.Record.Data["call"],
+				"the interpreter receives the build error as the call's error")
+			errs := atLevel(logs.records(t, "api_call:"), "ERROR")
+			require.Len(t, errs, 1)
+			assert.Equal(t, http.MethodPost, errs[0]["http.request.method"])
+			assert.Equal(t, "/submit", errs[0]["url.path"])
+			assert.Equal(t, "build", errs[0]["error.type"])
+			assert.NotContains(t, errs[0], "http.response.status_code")
+		})
+	}
 }
 
 func TestAPICall_LogsNoErrorForAnAcceptedCall(t *testing.T) {
@@ -251,6 +269,10 @@ func TestCallErrorType(t *testing.T) {
 		"transport":         {fmt.Errorf("%w: connection refused", remote.ErrRequestFailed), "transport"},
 		"decode":            {fmt.Errorf("remote: failed to decode response: %w", decodeErr), "decode"},
 		"wrong type":        {&json.UnmarshalTypeError{Value: "string"}, "decode"},
+		"empty body":        {fmt.Errorf("remote: failed to decode response: %w", io.EOF), "decode"},
+		"truncated body":    {fmt.Errorf("remote: failed to decode response: %w", io.ErrUnexpectedEOF), "decode"},
+		"transport and EOF": {fmt.Errorf("%w: %w", remote.ErrRequestFailed, io.EOF), "transport"},
+		"timeout and EOF":   {fmt.Errorf("%w: %w", remote.ErrTimeout, io.ErrUnexpectedEOF), "timeout"},
 		"other":             {errors.New("remote: auth failed"), "_OTHER"},
 	}
 	for name, tc := range cases {
@@ -272,4 +294,17 @@ func TestPathOnly(t *testing.T) {
 	assert.Equal(t, "/a", pathOnly("/a#frag"))
 	assert.Equal(t, "", pathOnly("?x=1"))
 	assert.Equal(t, "", pathOnly(""))
+}
+
+func TestPathOnly_AbsoluteURLLogsOnlyThePath(t *testing.T) {
+	assert.Equal(t, "/a/b", pathOnly("https://user:pass@agency.example:8443/a/b?token=x#frag"))
+	assert.Equal(t, "/a", pathOnly("http://user:pass@agency.example/a?token=x"))
+	assert.Equal(t, "", pathOnly("https://user:pass@agency.example?token=x"))
+}
+
+func TestPathOnly_MalformedAbsoluteURLLogsNothingOfIt(t *testing.T) {
+	// A non-numeric port fails to parse.
+	raw := "https://user:pass@agency.example:bad-port/a?token=x"
+
+	assert.Equal(t, "", pathOnly(raw))
 }
