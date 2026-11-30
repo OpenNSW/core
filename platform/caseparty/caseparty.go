@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package caseparty records who holds which logical role on a case (case_parties), such
 // as the OUs of the applicant's company and of an agent acting for it. A role is a
 // catalog logical role name ("applicant", "agent", ...), so a new role needs no schema

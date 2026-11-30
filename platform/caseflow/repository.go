@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 package caseflow
 
 import (
@@ -8,7 +11,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/OpenNSW/nsw-srilanka/internal/caseparty"
+	"github.com/OpenNSW/core/platform/caseparty"
 )
 
 // ErrFlowNotFound is returned when no case_flows row exists for a workflow ID.

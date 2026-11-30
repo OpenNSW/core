@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package caseflow runs the top-level workflows (flows) of a case. A case is a
 // long-lived row in cases, such as one application; every flow on it is a finite,
 // standalone workflow started through StartFlow and recorded in case_flows. Nothing
