@@ -48,15 +48,14 @@ mapped inputs when it maps no `payload`, and reads the response by its status (`
 
 | Response | Step | Output |
 |---|---|---|
-| 2xx | Completes | `{status, response, error: ""}` |
-| 409 | Completes: what the call addresses is no longer waiting for it, typically because an earlier attempt got through | `{status, response, error: ""}` |
-| 401, 403 | Parks for an admin | None |
-| 408, 429, 5xx, transport error | Fails, so the engine retries it | None |
-| Any other status | Completes, for the workflow to route | `{status, response, error}` |
+| 2xx | Completes | `{status, response}` |
+| 409 | Completes: what the call addresses is no longer waiting for it, typically because an earlier attempt got through | `{status, response}` |
+| 408, 429, 5xx, transport error | Fails, so the engine retries it, and parks it once its retries run out | None |
+| Any other status, 401 and 403 included | Parks for an admin | None |
 
-`response` is the decoded JSON body, or its text when it isn't JSON, and is left out when the body is empty.
-`error` is the body's `error` or `message` field, otherwise the status, such as `404 Not Found`. Workflows check
-`error`, not `status`. Each refusal from a `RawInterpreter` is logged as `api_call: call refused`, with the task,
+`response` is the decoded JSON body, or its text when it isn't JSON, and is left out when the body is empty. The
+error a refusal parks with carries the body's `error` or `message` field, otherwise the status, such as
+`404 Not Found`. Each refusal from a `RawInterpreter` is logged as `api_call: call refused`, with the task,
 the service and the status.
 
 ```go

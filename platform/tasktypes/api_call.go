@@ -443,21 +443,20 @@ func (p *APICallPlugin) record(ctx pluginContext, cfg apiCallConfig, accepted bo
 // statusOutcome reads a response by its status, for a call that is safe to send
 // again, such as a callback on a step waiting on another service:
 //
-//   - 2xx: accepted, with {status, response, error: ""}.
+//   - 2xx: accepted, with {status, response}.
 //   - 409: accepted the same way. The service answers 409 when what the call
 //     addresses is no longer waiting for it, typically because an earlier
 //     attempt of this same call got through. Sending it again can't change the
 //     answer.
-//   - 401 and 403: a permanent error, so the step parks. The credentials, or
-//     what the caller may do, are wrong, and only an admin can fix that.
 //   - 408, 429, 5xx, and no response at all: a plain error, so the engine
 //     retries the step, and parks it once its retries run out.
-//   - Any other status: not accepted, with {status, response, error}, for the
-//     workflow to route.
+//   - Any other status, 401 and 403 included: a permanent error, so the step
+//     parks for an admin. The service refused the call, and sending it again
+//     would get the same answer.
 //
 // response is the body as JSON, or as text when it isn't JSON, and is left out
-// when the body is empty. error is the body's "error" or "message" field, or
-// the status (see refusalMessage).
+// when the body is empty. A refusal's error carries the body's "error" or
+// "message" field, or the status (see refusalMessage).
 func statusOutcome(resp *remote.RawResponse, callErr error) (bool, map[string]any, error) {
 	if callErr != nil {
 		return false, nil, fmt.Errorf("api_call: %w", callErr)
@@ -468,23 +467,19 @@ func statusOutcome(resp *remote.RawResponse, callErr error) (bool, map[string]an
 
 	status := resp.StatusCode
 	response := decodeResponse(resp.Body)
-	var refusal string
 	switch {
 	case status >= 200 && status < 300, status == http.StatusConflict:
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return false, nil, flowplugins.Permanent(flowplugins.ErrorTypeRejected,
-			fmt.Errorf("api_call: answered %d: %s", status, refusalMessage(status, response)))
+		out := map[string]any{"status": status}
+		if response != nil {
+			out["response"] = response
+		}
+		return true, out, nil
 	case flowplugins.RetryableStatus(status):
 		return false, nil, fmt.Errorf("api_call: answered %d: %s", status, refusalMessage(status, response))
 	default:
-		refusal = refusalMessage(status, response)
+		return false, nil, flowplugins.Permanent(flowplugins.ErrorTypeRejected,
+			fmt.Errorf("api_call: answered %d: %s", status, refusalMessage(status, response)))
 	}
-
-	out := map[string]any{"status": status, "error": refusal}
-	if response != nil {
-		out["response"] = response
-	}
-	return refusal == "", out, nil
 }
 
 // decodeResponse returns a response body as decoded JSON, or as text when it
@@ -500,7 +495,7 @@ func decodeResponse(body []byte) any {
 	return v
 }
 
-// refusalMessage is the message a refused call is recorded with: the body's
+// refusalMessage is the message a refused call's error carries: the body's
 // string "error" or "message" field when it has one, otherwise the status, as
 // "404 Not Found".
 func refusalMessage(status int, response any) string {

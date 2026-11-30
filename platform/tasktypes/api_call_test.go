@@ -84,7 +84,7 @@ var callbackInputs = map[string]any{
 }
 
 // A call the service accepts completes the step with its status and response,
-// and an empty error, and sends the payload input as the body.
+// and sends the payload input as the body.
 func TestAPICall_AcceptedCallCompletesTheStep(t *testing.T) {
 	mgr, svc := newCalledService(t, http.StatusOK, "application/json", `{"id": "r-1"}`)
 	ctx := apiCallContext(callbackInputs)
@@ -92,7 +92,7 @@ func TestAPICall_AcceptedCallCompletesTheStep(t *testing.T) {
 	err := NewAPICallPlugin(mgr).Execute(ctx, json.RawMessage(callbackConfig))
 
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"status": 200, "response": map[string]any{"id": "r-1"}, "error": ""}, ctx.Record.Data["result"])
+	assert.Equal(t, map[string]any{"status": 200, "response": map[string]any{"id": "r-1"}}, ctx.Record.Data["result"])
 	assert.Equal(t, "QUEUED_EXTERNALLY", ctx.Record.State)
 	require.Equal(t, 1, svc.calls())
 	assert.Equal(t, "/callbacks/tok-1", svc.paths[0])
@@ -109,8 +109,8 @@ func TestAPICall_RecordsTheResponseAsItCame(t *testing.T) {
 		body        string
 		want        map[string]any
 	}{
-		"no body":  {http.StatusNoContent, "", "", map[string]any{"status": 204, "error": ""}},
-		"not JSON": {http.StatusOK, "text/plain", "done", map[string]any{"status": 200, "response": "done", "error": ""}},
+		"no body":  {http.StatusNoContent, "", "", map[string]any{"status": 204}},
+		"not JSON": {http.StatusOK, "text/plain", "done", map[string]any{"status": 200, "response": "done"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mgr, _ := newCalledService(t, tc.status, tc.contentType, tc.body)
@@ -135,7 +135,7 @@ func TestAPICall_SendsAllTheInputsWithoutAPayload(t *testing.T) {
 }
 
 // A 409 means what the call addresses is no longer waiting for it, so the step
-// completes as delivered, with no error.
+// completes as delivered.
 func TestAPICall_ConflictCompletesAsDelivered(t *testing.T) {
 	mgr, _ := newCalledService(t, http.StatusConflict, "application/json", `{"error": "the step is no longer waiting"}`)
 	ctx := apiCallContext(callbackInputs)
@@ -146,45 +146,29 @@ func TestAPICall_ConflictCompletesAsDelivered(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"status":   409,
 		"response": map[string]any{"error": "the step is no longer waiting"},
-		"error":    "",
 	}, ctx.Record.Data["result"])
 }
 
-// Any other refusal completes the step with an error for the workflow to route:
-// the body's error or message field, otherwise the status.
-func TestAPICall_RefusalCompletesWithAnError(t *testing.T) {
+// Any other refusal, 401 and 403 included, parks the step for an admin and
+// records nothing. The error names the status and the body's error or message
+// field, otherwise the status text.
+func TestAPICall_RefusalParks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status      int
 		contentType string
 		body        string
 		wantError   string
 	}{
-		"error field":   {http.StatusBadRequest, "application/json", `{"error": "the submission does not match its form"}`, "the submission does not match its form"},
-		"message field": {http.StatusUnprocessableEntity, "application/json", `{"message": "unknown command"}`, "unknown command"},
-		"empty error":   {http.StatusBadRequest, "application/json", `{"error": "", "message": "bad command"}`, "bad command"},
-		"no body":       {http.StatusNotFound, "", "", "404 Not Found"},
-		"text body":     {http.StatusBadRequest, "text/plain", "nope", "400 Bad Request"},
+		"error field":   {http.StatusBadRequest, "application/json", `{"error": "the submission does not match its form"}`, "answered 400: the submission does not match its form"},
+		"message field": {http.StatusUnprocessableEntity, "application/json", `{"message": "unknown command"}`, "answered 422: unknown command"},
+		"empty error":   {http.StatusBadRequest, "application/json", `{"error": "", "message": "bad command"}`, "answered 400: bad command"},
+		"no body":       {http.StatusNotFound, "", "", "answered 404: 404 Not Found"},
+		"text body":     {http.StatusBadRequest, "text/plain", "nope", "answered 400: 400 Bad Request"},
+		"unauthorized":  {http.StatusUnauthorized, "application/json", `{"error": "not allowed"}`, "answered 401: not allowed"},
+		"forbidden":     {http.StatusForbidden, "application/json", `{"error": "not allowed"}`, "answered 403: not allowed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mgr, _ := newCalledService(t, tc.status, tc.contentType, tc.body)
-			ctx := apiCallContext(callbackInputs)
-
-			err := NewAPICallPlugin(mgr).Execute(ctx, json.RawMessage(callbackConfig))
-
-			require.NoError(t, err)
-			out := ctx.Record.Data["result"].(map[string]any)
-			assert.Equal(t, tc.status, out["status"])
-			assert.Equal(t, tc.wantError, out["error"])
-		})
-	}
-}
-
-// 401 and 403 park the step: the credentials, or what the caller may do, are
-// wrong, and retrying can't fix that.
-func TestAPICall_UnauthorizedAndForbiddenPark(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			mgr, _ := newCalledService(t, status, "application/json", `{"error": "not allowed"}`)
 			ctx := apiCallContext(callbackInputs)
 
 			err := NewAPICallPlugin(mgr).Execute(ctx, json.RawMessage(callbackConfig))
@@ -193,7 +177,7 @@ func TestAPICall_UnauthorizedAndForbiddenPark(t *testing.T) {
 			errType, permanent := plugins.PermanentType(err)
 			assert.True(t, permanent, "parks without retrying")
 			assert.Equal(t, plugins.ErrorTypeRejected, errType)
-			assert.Contains(t, err.Error(), "not allowed")
+			assert.Contains(t, err.Error(), tc.wantError)
 			assert.NotContains(t, ctx.Record.Data, "result")
 		})
 	}
@@ -260,29 +244,18 @@ func TestAPICall_MissingPathInputParks(t *testing.T) {
 }
 
 // retain_state keeps the step's state, method is honoured, and result_field
-// records whether the call went through.
+// records that the call went through.
 func TestAPICall_HonoursRetainStateMethodAndResultField(t *testing.T) {
-	for name, tc := range map[string]struct {
-		status int
-		body   string
-		want   bool
-	}{
-		"accepted": {http.StatusOK, `{}`, true},
-		"refused":  {http.StatusBadRequest, `{"error": "no"}`, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			mgr, svc := newCalledService(t, tc.status, "application/json", tc.body)
-			ctx := apiCallContext(callbackInputs)
+	mgr, svc := newCalledService(t, http.StatusOK, "application/json", `{}`)
+	ctx := apiCallContext(callbackInputs)
 
-			err := NewAPICallPlugin(mgr).Execute(ctx, json.RawMessage(`{"service_id": "svc", "path": "/callbacks/{token}", "method": "put", "result_field": "sent", "retain_state": true}`))
+	err := NewAPICallPlugin(mgr).Execute(ctx, json.RawMessage(`{"service_id": "svc", "path": "/callbacks/{token}", "method": "put", "result_field": "sent", "retain_state": true}`))
 
-			require.NoError(t, err)
-			assert.Equal(t, "PENDING_USER", ctx.Record.State)
-			assert.Equal(t, tc.want, ctx.Record.Data["result"].(map[string]any)["sent"])
-			require.Equal(t, 1, svc.calls())
-			assert.Equal(t, http.MethodPut, svc.methods[0])
-		})
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "PENDING_USER", ctx.Record.State)
+	assert.Equal(t, true, ctx.Record.Data["result"].(map[string]any)["sent"])
+	require.Equal(t, 1, svc.calls())
+	assert.Equal(t, http.MethodPut, svc.methods[0])
 }
 
 // acceptAll is an interpreter that sends an empty body and reports a failed
