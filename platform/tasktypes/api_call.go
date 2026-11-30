@@ -6,10 +6,13 @@ package tasktypes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -293,9 +296,17 @@ func (p *APICallPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 	}
 
 	var resp map[string]any
-	var callErr error
+	var callErr, buildErr error
 	if mp, ok := p.interpreter.(MultipartInterpreter); ok {
-		callErr = p.callMultipart(ctx, mp, path, cfg, &resp)
+		// A failure to assemble the body is handed to the interpreter as the
+		// call's error, so it reports it to the applicant through the same
+		// path as a rejection, and nothing reaches the service.
+		var parts []remote.Part
+		parts, buildErr = mp.BuildParts(ctx.Context, ctx.Inputs)
+		callErr = buildErr
+		if buildErr == nil {
+			callErr = p.callMultipart(ctx, mp, path, cfg, parts, &resp)
+		}
 	} else {
 		req := remote.Request{
 			Method:  method,
@@ -318,26 +329,95 @@ func (p *APICallPlugin) Execute(ctx pluginContext, configRaw json.RawMessage) er
 		ctx.Record.Data[ns] = out
 	}
 
-	if accepted {
+	switch {
+	case accepted:
 		if rec, ok := p.interpreter.(DispatchRecorder); ok {
 			recordDispatch(ctx.Context, rec, ctx.Record.TaskID, ctx.Record.CaseID, ctx.Record.ParentWorkflowID, out, recordDispatchBackoff)
 		}
-		slog.Info("api_call: request accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID)
-	} else {
-		slog.Warn("api_call: request not accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID, "callErr", callErr, "result", out)
+		slog.InfoContext(ctx.Context, "api_call: request accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID)
+	case callErr != nil:
+		// The record carries the error's kind and status, not its text: a
+		// non-2xx error's text is the response body, and a transport error's
+		// text can hold the full URL, query string included.
+		attrs := []any{
+			"taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID,
+			"http.request.method", requestMethod(p.interpreter, method), "url.path", pathOnly(path),
+		}
+		if buildErr != nil {
+			// Whatever a build error wraps (a storage timeout, say), the
+			// request was never sent.
+			attrs = append(attrs, "error.type", "build")
+		} else {
+			attrs = append(attrs, callErrorAttrs(callErr)...)
+		}
+		slog.ErrorContext(ctx.Context, "api_call: request failed", attrs...)
+	default:
+		// The service answered with a 2xx that the interpreter read as a
+		// rejection: a business outcome, recorded in the task's data.
+		slog.WarnContext(ctx.Context, "api_call: request not accepted", "taskId", ctx.Record.TaskID, "serviceId", cfg.ServiceID, "result", out)
 	}
 	return nil
 }
 
-// callMultipart assembles and sends a multipart/form-data submission. A
-// failure to assemble the body is returned rather than sent, so the
-// interpreter reports it to the applicant through the same path as a rejection —
-// nothing reaches the service in that case.
-func (p *APICallPlugin) callMultipart(ctx pluginContext, mp MultipartInterpreter, path string, cfg apiCallConfig, resp *map[string]any) error {
-	parts, err := mp.BuildParts(ctx.Context, ctx.Inputs)
-	if err != nil {
-		return err
+// requestMethod is the method the call is sent with: a multipart submission
+// is always a POST.
+func requestMethod(interp Interpreter, method string) string {
+	if _, ok := interp.(MultipartInterpreter); ok {
+		return http.MethodPost
 	}
+	return method
+}
+
+// pathOnly is the path of a request path or absolute URL, without any
+// query string, fragment, scheme, host or userinfo, since those can carry
+// credentials. An absolute URL that does not parse yields "".
+func pathOnly(path string) string {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		u, err := url.Parse(path)
+		if err != nil {
+			return ""
+		}
+		return u.Path
+	}
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		return path[:i]
+	}
+	return path
+}
+
+// callErrorAttrs describes a failed call for a log record without the
+// error's text. error.type is the response status code for a non-2xx answer,
+// following OpenTelemetry's convention, and otherwise the kind of failure.
+func callErrorAttrs(err error) []any {
+	var remoteErr *remote.RemoteError
+	if errors.As(err, &remoteErr) {
+		return []any{"http.response.status_code", remoteErr.StatusCode, "error.type", strconv.Itoa(remoteErr.StatusCode)}
+	}
+	return []any{"error.type", callErrorType(err)}
+}
+
+func callErrorType(err error) string {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, remote.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, remote.ErrRequestFailed):
+		return "transport"
+	// An empty or truncated body reads as io.EOF or io.ErrUnexpectedEOF,
+	// whatever the status: the client decodes the body before checking it.
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "decode"
+	default:
+		return "_OTHER"
+	}
+}
+
+// callMultipart sends parts as a multipart/form-data submission.
+func (p *APICallPlugin) callMultipart(ctx pluginContext, mp MultipartInterpreter, path string, cfg apiCallConfig, parts []remote.Part, resp *map[string]any) error {
 	return p.manager.Call(ctx.Context, cfg.ServiceID, remote.Request{
 		Method:  http.MethodPost,
 		Path:    path,
