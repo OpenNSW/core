@@ -229,7 +229,9 @@ A payment plugin, for example, cancels its checkout when the payer leaves the st
 ```go
 func (p *PaymentPlugin) Resume(ctx plugins.PluginContext, _ json.RawMessage, payload map[string]any) (map[string]any, error) {
     if payload[orchestrator.CommandVar] != "cancel" {
-        return payload, nil // the webhook's submit passes through
+        // Passed through as is: the step's PRE_RESUME authz must let only the payment webhook
+        // send this command (see below).
+        return payload, nil
     }
     // What Execute stored when it opened the checkout, under the step's output namespace.
     stepData, _ := ctx.Record.Data[ctx.OutputNamespace].(map[string]any)
@@ -243,6 +245,14 @@ func (p *PaymentPlugin) Resume(ctx plugins.PluginContext, _ json.RawMessage, pay
     return map[string]any{"payment_status": "cancelled", "reference_number": ref}, nil
 }
 ```
+
+`Resume` does not check who sent a command it passes through, or what that payload claims. In the example, anyone who may send `submit` can complete the step with `{"payment_status": "paid"}`. So the step's `PRE_RESUME` authz must let only the payment webhook (the `system` caller) send `submit`, and only the payer's roles send `cancel`:
+
+```json
+"PENDING_PAYMENT": { "submit": ["system"], "cancel": ["trader", "cha"] }
+```
+
+A plugin that can't rely on authz for a command should build that command's outcome itself, as the `cancel` branch does.
 
 The orchestrator detects the interface with a type assertion, so a plugin without `Resume` behaves exactly as before.
 
