@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 // Package workflowadmin is the ops/admin view of the workflows a deployment runs, whichever
 // service started them: a workflow's raw engine state, and the admin's overrides of a node
 // parked for them or forced to park (resolve, force-park). It addresses workflows by

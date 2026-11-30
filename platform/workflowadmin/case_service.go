@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 package workflowadmin
 
 import (
@@ -10,8 +13,8 @@ import (
 	"github.com/OpenNSW/core/artifact"
 	"github.com/OpenNSW/core/taskflow/store"
 
-	"github.com/OpenNSW/nsw-srilanka/internal/caseflow"
-	"github.com/OpenNSW/nsw-srilanka/internal/tasks"
+	"github.com/OpenNSW/core/platform/caseflow"
+	"github.com/OpenNSW/core/platform/tasks"
 )
 
 // ErrCaseNotFound is returned when no cases row exists for an id.
