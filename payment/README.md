@@ -239,6 +239,8 @@ A cancelled reference is not payable: real-time validation reports it as such, b
 
 `PAID_AFTER_CANCEL` is final: a repeated notification for it is acknowledged and ignored, like one for a `SUCCESS` or `FAILED` checkout.
 
+A late payment reaches staff through the transaction table, not a notification. Its row has `status = 'PAID_AFTER_CANCEL'`, and `gateway_transaction_id` in `gateway_metadata` identifies the payment to refund, so a host lists them with a query on `status`. The Service also logs a warning with the reference and the gateway transaction id. It sends no alert, so a host that needs one watches that status or the log.
+
 ## Schema
 
 `Transaction` stores the payee as two `NOT NULL` columns, `org_id` and `service_id`, with a composite index `idx_payment_tx_payee`. Gateway ids are never stored on the row: callbacks resolve them from the payee through the method's current `payees` config, so a gateway re-issuing its ids is a config change, not a data migration. A mapping changed while a payment is pending is checked against the new ids.
