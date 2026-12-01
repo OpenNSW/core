@@ -30,4 +30,4 @@ carries none.
 svc.SetTaskCompleter(platformpayment.NewTaskCompleter(systemTasks))
 ```
 
-A payer leaves a pending payment step with `CancelCommand`. `tasktypes.PaymentPlugin` then closes the step's own checkout and completes the step with `payment_status` `cancelled`. An authorization rule on the step names the command, e.g. `"PENDING_PAYMENT": {"cancel": [...]}`.
+A payer leaves a pending payment step with `CancelCommand`. `tasktypes.PaymentPlugin` then closes the step's own checkout and completes the step with `payment_status` `cancelled`. An authorization rule on the step names the command, e.g. `"PENDING_PAYMENT": {"cancel": [...]}`. Any other command, such as the webhook's `submit`, passes through as it is, so the rule must let only the `system` caller send `submit`.

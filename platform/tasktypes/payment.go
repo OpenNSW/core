@@ -187,7 +187,8 @@ var _ coreplugins.Resumer = (*PaymentPlugin)(nil)
 
 // Resume closes the step's checkout when the payer leaves the step with paymentref.CancelCommand,
 // and completes the step with the outcome built here. Any other command, such as the webhook's
-// submit, passes through unchanged.
+// submit, passes through unchanged, so the step's PRE_RESUME authz must let only the system
+// caller send it.
 func (p *PaymentPlugin) Resume(ctx pluginContext, _ json.RawMessage, payload map[string]any) (map[string]any, error) {
 	if command, _ := payload[orchestrator.CommandVar].(string); command != paymentref.CancelCommand {
 		return payload, nil
