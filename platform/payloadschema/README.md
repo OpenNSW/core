@@ -123,6 +123,34 @@ means to the file control: an `accept` set to something other than text takes no
 (`null` counts as not set), and a `maxFiles` given as text is the number JavaScript reads
 it as, or no limit.
 
+### Search fields (`x-search`)
+
+A search field takes its value from a search service: a field of type `string`, or of
+type `object` holding the value in its `value` member, or a list's `items` of either type,
+whose `x-search.service` names the service. Its value must be one the service offers:
+
+```json
+"colour": {
+  "type": "string",
+  "x-search": { "service": "lists", "params": { "id": "colours" } }
+}
+```
+
+- The host passes `Register` a `SearchValidators` map, with the `SearchValidator` of each
+  service. A validator is given the request's context, the field's `x-search.params` and
+  the value.
+- A missing value is left to `required`, a value of another type to `type`, and an
+  object's label isn't checked. Read-only values aren't checked either: they must come
+  back as the step stored them.
+- A field whose service has no validator, or whose value a validator can't look up, fails
+  the submission with a `500`.
+
+```go
+payloadschema.Register(extensions, formOf, namespaceOf, payloadschema.SearchValidators{
+	"lists": lists.Offers,
+})
+```
+
 ## Outcome
 
 - **Matches:** the step goes ahead.
@@ -133,16 +161,17 @@ it as, or no limit.
   server disagree on, or a call that skipped the browser.
 - **Misconfigured** (no `form` in the extension's properties, an unknown form, a form
   without a `schema`, a schema that doesn't compile, a `readOnly` where the check doesn't
-  follow it, or read-only values on a step without an `output_namespace`): `500`. The
-  extension fails closed; it never lets a submission through unchecked.
+  follow it, read-only values on a step without an `output_namespace`, or a search field
+  that can't be checked): `500`. The extension fails closed; it never lets a submission
+  through unchecked.
 
 ## Drafts
 
-A draft may be incomplete, so draft saves are not held to the form's schema. They are
-held to the read-only rules, since a draft replaces the stored values those compare
-against. The draft route marks its request context (`WithDraft`), and the extension knows
-a draft by that mark, never by the command: a submission that names the step's draft
-command is validated in full.
+A draft may be incomplete, so draft saves are not held to the form's schema, other than
+their search fields' values, which must be ones their services offer. They are held to
+the read-only rules too, since a draft replaces the stored values those compare against. The draft route marks its request
+context (`WithDraft`), and the extension knows a draft by that mark, never by the
+command: a submission that names the step's draft command is validated in full.
 
 ## Not covered yet
 
@@ -153,3 +182,6 @@ command is validated in full.
   (`storage.maxUploadBytes`).
 - What a file holds, and whether its upload was made: a file is checked by its stored
   value alone, whose extension is the one it was uploaded with.
+- `x-search.dependsOn`, which narrows a search field's values by a sibling field's value:
+  a validator isn't given the sibling's value.
+- A search field's label.

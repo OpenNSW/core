@@ -29,7 +29,7 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`storage`](storage/README.md) | Serves a deployment's files from a `storage` library backend or a proxy onto another service |
 | [`storage/filetoken`](storage/filetoken/README.md) | Seals a grant (resource, holder, scopes) into an opaque encrypted token, and opens it |
 | [`storage/fileaccess`](storage/fileaccess/README.md) | Decides who a file token is for, what it allows and how long it lasts |
-| [`payloadschema`](payloadschema/README.md) | Checks step submissions against their JSON Schema |
+| [`payloadschema`](payloadschema/README.md) | Checks step submissions against their JSON Schema, and their search fields against the services that offer them |
 | [`taskauthz`](taskauthz/README.md) | The shared vocabulary of task authorization |
 | [`tasktypes`](tasktypes/README.md) | The generic task types a workflow step names, such as `AUTH_API_CALL`, `EXTERNAL_REVIEW` and `PAYMENT` |
 | [`payment`](payment/README.md) | Connects `core/payment` to the task engine and to `refid` |
