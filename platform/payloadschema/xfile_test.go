@@ -70,7 +70,7 @@ func TestExtension_Execute_XFile(t *testing.T) {
 			if tt.draft {
 				ctx = WithDraft(ctx)
 			}
-			ext := NewExtension(fakeForms{"files-form": filesForm}.form, namespace("form"))
+			ext := NewExtension(fakeForms{"files-form": filesForm}.form, namespace("form"), nil)
 			err := ext.Execute(ctx, &store.TaskRecord{}, decode(t, tt.payload), naming("files-form"))
 
 			if tt.want == nil {
@@ -111,7 +111,7 @@ const readOnlyFilesForm = `{"schema": {
 func TestExtension_Execute_XFileSkipsReadOnly(t *testing.T) {
 	const stored = `{"reports": ["report.png", "report.jpg"], "application": {"permit": "permit.jpg"}, "certificate": "certificate.png"}`
 	record := &store.TaskRecord{Data: map[string]any{"form": decode(t, stored)}}
-	ext := NewExtension(fakeForms{"files-form": readOnlyFilesForm}.form, namespace("form"))
+	ext := NewExtension(fakeForms{"files-form": readOnlyFilesForm}.form, namespace("form"), nil)
 
 	payload := decode(t, stored)
 	payload["letter"] = "letter.pdf"
@@ -139,7 +139,7 @@ func TestExtension_Execute_XFileRulesOfTheWrongType(t *testing.T) {
 		"accept_as_list": {"type": "string", "format": "file", "x-file": {"accept": [".pdf"]}},
 		"note": {"type": "string", "x-file": {"accept": ".pdf"}}
 	}}}`
-	ext := NewExtension(fakeForms{"form": form}.form, namespace("form"))
+	ext := NewExtension(fakeForms{"form": form}.form, namespace("form"), nil)
 	payload := `{"count_as_text": ["photo.png", "photo.png"], "count_not_a_number": ["photo.png", "photo.png"], "accept_as_list": "invoice.pdf", "note": "photo.png"}`
 	err := ext.Execute(context.Background(), &store.TaskRecord{}, decode(t, payload), naming("form"))
 
