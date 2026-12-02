@@ -15,6 +15,11 @@ import (
 // payment step names it, e.g. "PENDING_PAYMENT": {"submit": [...]}.
 const StepCommand = "submit"
 
+// CancelCommand is the command a payment step is completed with when the payer
+// leaves it to choose another method. An authz rule on a payment step names it, e.g.
+// "PENDING_PAYMENT": {"cancel": [...]}.
+const CancelCommand = "cancel"
+
 // TaskCompleter is the corepayment.TaskCompleter the payment service settles a
 // payment step through. core/payment completes the step with the payment's outcome
 // and no command, and a step's authz rule is keyed by command, so this names

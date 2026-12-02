@@ -13,6 +13,7 @@ import (
 	"github.com/OpenNSW/core/payment"
 	paymentref "github.com/OpenNSW/core/platform/payment"
 	"github.com/OpenNSW/core/taskflow/callbacktoken"
+	"github.com/OpenNSW/core/taskflow/orchestrator"
 	"github.com/OpenNSW/core/taskflow/plugins"
 	"github.com/OpenNSW/core/taskflow/store"
 	"github.com/shopspring/decimal"
@@ -131,9 +132,9 @@ func TestResolvePaymentAmount(t *testing.T) {
 }
 
 // fakePaymentService records the request it was called with. Embedding the
-// interface leaves every method but ListAvailableMethods and
-// CreateCheckoutSession unimplemented, which is fine as long as Execute never
-// reaches them.
+// interface leaves every method but ListAvailableMethods, CreateCheckoutSession
+// and CancelCheckoutSession unimplemented, which is fine as long as Execute and
+// Resume never reach them.
 type fakePaymentService struct {
 	payment.Service
 
@@ -147,6 +148,10 @@ type fakePaymentService struct {
 	called  bool
 	resp    *payment.CreateCheckoutResponse
 	err     error
+
+	cancelCalled bool
+	cancelReq    payment.CancelCheckoutRequest
+	cancelErr    error
 }
 
 func (f *fakePaymentService) ListAvailableMethods(_ context.Context, payee payment.Payee) ([]payment.GatewayInfo, error) {
@@ -169,6 +174,12 @@ func (f *fakePaymentService) CreateCheckoutSession(_ context.Context, req paymen
 		return nil, f.err
 	}
 	return f.resp, nil
+}
+
+func (f *fakePaymentService) CancelCheckoutSession(_ context.Context, req payment.CancelCheckoutRequest) error {
+	f.cancelCalled = true
+	f.cancelReq = req
+	return f.cancelErr
 }
 
 // The task and step IDs are UUIDs, as core mints them: the plugin builds the
@@ -494,4 +505,125 @@ func TestDecimalFromAny_KeepsFloatPrecision(t *testing.T) {
 
 func TestNewPaymentPlugin_NilServicePanics(t *testing.T) {
 	assert.Panics(t, func() { NewPaymentPlugin(nil) })
+}
+
+// --- Resume -----------------------------------------------------------------
+
+const paymentTestNamespace = "pay"
+
+// resumeCtx is a suspended payment step whose output holds stepData.
+func resumeCtx(stepData map[string]any) plugins.PluginContext {
+	ctx := paymentPluginCtx(nil)
+	ctx.OutputNamespace = paymentTestNamespace
+	ctx.Record.Data[paymentTestNamespace] = stepData
+	return ctx
+}
+
+func cancelPayload() map[string]any {
+	return map[string]any{orchestrator.CommandVar: paymentref.CancelCommand}
+}
+
+func TestPaymentPlugin_Resume_CancelClosesTheStepsCheckout(t *testing.T) {
+	svc := &fakePaymentService{}
+	p := NewPaymentPlugin(svc)
+
+	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, cancelPayload())
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"payment_status": "cancelled", "reference_number": "REF-1"}, got)
+	wantToken, err := callbacktoken.Encode(paymentTestTaskID, paymentTestStepID)
+	require.NoError(t, err)
+	assert.Equal(t, payment.CancelCheckoutRequest{ReferenceNumber: "REF-1", CallbackToken: wantToken}, svc.cancelReq,
+		"the cancel must carry the step's own reference and the token the checkout was opened with")
+}
+
+// A client can't complete the step as paid, or cancel another step's checkout, through the payload.
+func TestPaymentPlugin_Resume_CancelIgnoresTheClientsPayload(t *testing.T) {
+	svc := &fakePaymentService{}
+	p := NewPaymentPlugin(svc)
+	payload := cancelPayload()
+	payload["payment_status"] = "success"
+	payload["reference_number"] = "OTHER"
+
+	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, payload)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"payment_status": "cancelled", "reference_number": "REF-1"}, got)
+	assert.Equal(t, "REF-1", svc.cancelReq.ReferenceNumber)
+}
+
+// The webhook completes the step with submit, or with no command; neither touches the checkout.
+func TestPaymentPlugin_Resume_OtherCommandsPassThrough(t *testing.T) {
+	tests := map[string]map[string]any{
+		"submit":     {orchestrator.CommandVar: paymentref.StepCommand, "payment_status": "success"},
+		"no command": {"payment_status": "success"},
+	}
+	for name, payload := range tests {
+		t.Run(name, func(t *testing.T) {
+			svc := &fakePaymentService{}
+			p := NewPaymentPlugin(svc)
+
+			got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, payload)
+
+			require.NoError(t, err)
+			assert.Equal(t, payload, got)
+			assert.False(t, svc.cancelCalled)
+		})
+	}
+}
+
+func TestPaymentPlugin_Resume_SettledCheckoutIsRefused(t *testing.T) {
+	svc := &fakePaymentService{cancelErr: fmt.Errorf("reference REF-1 is SUCCESS: %w", payment.ErrPaymentSettled)}
+	p := NewPaymentPlugin(svc)
+
+	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, cancelPayload())
+
+	require.ErrorIs(t, err, payment.ErrPaymentSettled, "the caller maps this to 409")
+	assert.Nil(t, got, "a refused cancel completes nothing")
+}
+
+func TestPaymentPlugin_Resume_MissingReference(t *testing.T) {
+	noNamespace := resumeCtx(map[string]any{"reference_number": "REF-1"})
+	noNamespace.OutputNamespace = ""
+	tests := map[string]plugins.PluginContext{
+		"no step data":               resumeCtx(nil),
+		"reference is not a string":  resumeCtx(map[string]any{"reference_number": 42}),
+		"step has no output section": noNamespace,
+	}
+	for name, ctx := range tests {
+		t.Run(name, func(t *testing.T) {
+			svc := &fakePaymentService{}
+			p := NewPaymentPlugin(svc)
+
+			got, err := p.Resume(ctx, nil, cancelPayload())
+
+			require.ErrorIs(t, err, ErrNoCheckoutToCancel, "the host maps this to a conflict")
+			assert.Nil(t, got)
+			assert.False(t, svc.cancelCalled)
+		})
+	}
+}
+
+func TestPaymentPlugin_Resume_UnknownCheckoutIsNotFound(t *testing.T) {
+	svc := &fakePaymentService{cancelErr: fmt.Errorf("reference REF-1: %w", payment.ErrTransactionNotFound)}
+	p := NewPaymentPlugin(svc)
+
+	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, cancelPayload())
+
+	require.ErrorIs(t, err, payment.ErrTransactionNotFound, "the host maps this to a conflict")
+	assert.Nil(t, got)
+}
+
+// Resume reads the reference where Execute stored it.
+func TestPaymentPlugin_Resume_ReadsWhatExecuteWrote(t *testing.T) {
+	svc := &fakePaymentService{resp: &payment.CreateCheckoutResponse{SessionID: "session-1", ReferenceNumber: "REF-1", Type: payment.FlowTypeRedirect}}
+	p := NewPaymentPlugin(svc)
+	ctx := paymentPluginCtx(nil)
+	ctx.OutputNamespace = paymentTestNamespace
+
+	require.ErrorIs(t, p.Execute(ctx, []byte(paymentConfigJSON)), ErrSuspended)
+	_, err := p.Resume(ctx, nil, cancelPayload())
+
+	require.NoError(t, err)
+	assert.Equal(t, "REF-1", svc.cancelReq.ReferenceNumber)
 }
