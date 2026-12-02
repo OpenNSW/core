@@ -43,3 +43,12 @@ const (
 	StatusSuccess Status = "SUCCESS"
 	StatusFailure Status = "FAILURE"
 )
+
+// known reports whether t is one of the actor types above.
+func (t ActorType) known() bool {
+	switch t {
+	case ActorAdmin, ActorMember, ActorService, ActorSystem:
+		return true
+	}
+	return false
+}
