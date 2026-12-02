@@ -3,6 +3,7 @@ module github.com/OpenNSW/core/platform
 go 1.26.4
 
 require (
+	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/OpenNSW/core v0.0.0-20261119094345-8e4e7a003f80
 	github.com/OpenNSW/core/authn v0.4.0
 	github.com/OpenNSW/core/authz v0.1.0
