@@ -8,8 +8,8 @@ github.com/OpenNSW/core/authz v0.1.0 h1:qWM+NObLNEaG6GZ2ZnKYmtkwrtlAmEzIljfpiQw2
 github.com/OpenNSW/core/authz v0.1.0/go.mod h1:/LbQLPZtCGJ4DICQvLea8XFtSCe2M3xZCO+0SxTYsog=
 github.com/OpenNSW/core/htmlgen v0.0.0-20261006063237-d8b90361237e h1:d6IukKp2eVd5ZkPVccuTpH0F818k0gK9K+41ilDa530=
 github.com/OpenNSW/core/htmlgen v0.0.0-20261006063237-d8b90361237e/go.mod h1:W/ZfmOykzC4vW5WvUEW2qpSYiW6FdJgWNnRS+y0q2qw=
-github.com/OpenNSW/core/httputil v0.2.0 h1:smrNphOnFYpB6SGw1TKJa4nkSza5ZtniF1ZD6ThlZ10=
-github.com/OpenNSW/core/httputil v0.2.0/go.mod h1:kZyjhx9ckd54vYxH/R65KW++X2Lrvt1N13ZvhMupk7M=
+github.com/OpenNSW/core/httputil v0.3.0 h1:c1udfJVtjpZUVXo8aRiXAHPKJkR4BvbFg9JyOURkX/E=
+github.com/OpenNSW/core/httputil v0.3.0/go.mod h1:kZyjhx9ckd54vYxH/R65KW++X2Lrvt1N13ZvhMupk7M=
 github.com/OpenNSW/core/json v0.0.0-20260917101529-36df0ddf30e0 h1:XP4TYN7gX9MthDLRTgHC1zTOpelSK6B12nmDPu0gdPc=
 github.com/OpenNSW/core/json v0.0.0-20260917101529-36df0ddf30e0/go.mod h1:9jLuqV3Fq7+hGycs9CTiG4v65Ngi6k4mkMkscSFL1Og=
 github.com/OpenNSW/core/notification v0.3.0 h1:8Sl5ig9IFUfnewkzO+6bWI6iCgbJF28aGQJZEI425Fs=

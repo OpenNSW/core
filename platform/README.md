@@ -37,3 +37,9 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`renderer`](renderer/README.md) | UI projectors for the platform's task types, such as the payment instructions |
 | `caseflow` | Starts and records the workflows (flows) of a long-lived case, including flows another system starts over HTTP |
 | `caseparty` | Records which organizational unit holds which role on a case |
+| `tasks` | The HTTP handlers of the `core/taskflow` task engine: reading, claiming, saving a draft of and completing a task step |
+| `tasks/readauthz` | Decides whether a caller may read a task, and the claims that shape what they see in it |
+| `tasks/authzgate` | Middleware on the task routes that attaches the caller's identity and a lookup of the roles they own the task's case in, for `tasks/readauthz` and `tasks/extensions/authz` |
+| [`tasks/extensions/authz`](tasks/extensions/authz/README.md) | A task extension that decides whether the caller may run a command on a task at its current state |
+| [`tasks/extensions/notify`](tasks/extensions/notify/README.md) | A task extension that sends an email or SMS when a workflow step completes |
+| `tasks/systemcaller` | Completes task steps as the system principal, for code in the service itself |
