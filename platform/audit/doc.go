@@ -14,7 +14,8 @@
 // is SERVICE, a user is MEMBER with the handle of the organization unit they
 // act for (actorOU), and a request with no principal is SYSTEM/anonymous. An
 // event can name its own ActorType and ActorID instead, such as ADMIN for an
-// admin user or SERVICE for a partner that signs its requests. An event about a
+// admin user or SERVICE for a partner that signs its requests; actorOU stays
+// only while the actor is that user, as MEMBER or ADMIN. An event about a
 // case sets CaseID, which LogSink writes as caseID, so one query finds every
 // record about that case.
 //

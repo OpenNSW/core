@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,7 +38,8 @@ type Event struct {
 	// ActorType and ActorID, each when set, replace the actor derived from the
 	// request's principal: ActorType for a user whose role the principal does
 	// not carry (an admin), both for a caller with no principal (a partner
-	// that signs its requests).
+	// that signs its requests). A blank value counts as unset, and an
+	// ActorType that is not one of the ActorType constants is ignored.
 	ActorType ActorType
 	ActorID   string
 }
@@ -84,8 +86,9 @@ type Record struct {
 	Message    []byte
 	Metadata   map[string]any
 	// ActorOU is the handle of the organization unit a user acts for, such as
-	// their company or agency. Empty for other actors, and when the event
-	// names its own ActorID.
+	// their company or agency. Empty for other actors, including one the event
+	// names with its own ActorID or with an ActorType other than MEMBER or
+	// ADMIN.
 	ActorOU string
 	CaseID  string
 }
@@ -169,14 +172,7 @@ func (c *Client) Audit(ctx context.Context, e Event) {
 		return
 	}
 
-	actorType, actorID, actorOU := actorFrom(ctx)
-	if e.ActorType != "" {
-		actorType = e.ActorType
-	}
-	if e.ActorID != "" {
-		// The principal's OU is not the named actor's.
-		actorID, actorOU = e.ActorID, ""
-	}
+	actorType, actorID, actorOU := resolveActor(ctx, e)
 
 	status := StatusSuccess
 	if e.Failure {
@@ -221,6 +217,27 @@ func (c *Client) Audit(ctx context.Context, e Event) {
 	for _, s := range sinks {
 		s.Write(ctx, rec)
 	}
+}
+
+// resolveActor returns the record's actor: the one actorFrom derives, with the
+// event's ActorType and ActorID, each when set, in its place. The OU stays only
+// while the actor is the principal's user, as a member or an admin.
+func resolveActor(ctx context.Context, e Event) (ActorType, string, string) {
+	actorType, actorID, actorOU := actorFrom(ctx)
+	if t := ActorType(strings.TrimSpace(string(e.ActorType))); t != "" {
+		if t.known() {
+			actorType = t
+		} else {
+			slog.ErrorContext(ctx, "audit: unrecognized actor type ignored", "actorType", t)
+		}
+	}
+	if id := strings.TrimSpace(e.ActorID); id != "" {
+		actorID, actorOU = id, ""
+	}
+	if actorType != ActorMember && actorType != ActorAdmin {
+		actorOU = ""
+	}
+	return actorType, actorID, actorOU
 }
 
 // actorFrom derives the actor's type, ID and, for a user, OU handle from the
