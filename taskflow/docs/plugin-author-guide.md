@@ -208,11 +208,16 @@ func (p *PaymentPlugin) Resume(ctx plugins.PluginContext, _ json.RawMessage, pay
         return nil, errors.New("payment: the step holds no reference to cancel")
     }
     if err := p.payments.Cancel(ctx.Context, ref); err != nil {
-        return nil, err // e.g. already paid: nothing completes and the caller gets the error
+        if errors.Is(err, ErrAlreadyPaid) {
+            return nil, fmt.Errorf("%w: %w", orchestrator.ErrStepConflict, err)
+        }
+        return nil, err // nothing completes and the caller gets the error
     }
     return map[string]any{"payment_status": "cancelled", "reference_number": ref}, nil
 }
 ```
+
+When `Resume` returns an error, nothing completes and the caller gets the error. Wrap `orchestrator.ErrStepConflict` around a refusal that is not a fault, because the step's state moved on since the caller's view of it, such as a payer who cancels after the payment settled. The host's HTTP layer can then answer 409 and have the client refetch, where any other error is a 500.
 
 `Resume` does not check who sent a command it passes through, or what that payload claims. In the example, anyone who may send `submit` can complete the step with `{"payment_status": "paid"}`. So the step's `PRE_RESUME` authz must let only the payment webhook (the `system` caller) send `submit`, and only the payer's roles send `cancel`:
 
