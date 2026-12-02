@@ -73,10 +73,10 @@ func TestConfigCheckWorkflows(t *testing.T) {
 		cfg     Config
 		wantErr string
 	}{
-		"user flow not a workflow":   {Config{Users: UserFlows{Workflows: []UserFlow{{ID: "nope"}}}}, `flows.users lists workflow "nope"`},
-		"client flow not a workflow": {Config{Clients: ClientFlows{Workflows: []ClientFlow{{ID: "nope"}}}}, `flows.clients lists workflow "nope"`},
+		"user flow not a workflow":   {Config{Users: UserFlows{Workflows: []UserFlow{{ID: "nope"}}}}, `users lists workflow "nope"`},
+		"client flow not a workflow": {Config{Clients: ClientFlows{Workflows: []ClientFlow{{ID: "nope"}}}}, `clients lists workflow "nope"`},
 		// legacy is only in manifest v1; v2 is current.
-		"only in an older manifest": {Config{Users: UserFlows{Workflows: []UserFlow{{ID: "legacy"}}}}, `flows.users lists workflow "legacy"`},
+		"only in an older manifest": {Config{Users: UserFlows{Workflows: []UserFlow{{ID: "legacy"}}}}, `users lists workflow "legacy"`},
 		// A user flow needs no task; a client flow does.
 		"client flow without a task":  {Config{Clients: ClientFlows{Workflows: []ClientFlow{{ID: "export"}}}}, "has 0 tasks"},
 		"client flow with two tasks":  {Config{Clients: ClientFlows{Workflows: []ClientFlow{{ID: "pair"}}}}, "has 2 tasks"},
@@ -86,6 +86,12 @@ func TestConfigCheckWorkflows(t *testing.T) {
 		err := tc.cfg.CheckWorkflows(ctx, newArtifacts(), cat)
 		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: err = %v, want one containing %q", name, err, tc.wantErr)
+			continue
+		}
+		// The message names the list as Config does, unprefixed, so the host can qualify it
+		// with the section it keeps Config under.
+		if msg := err.Error(); !strings.HasPrefix(msg, "users lists workflow") && !strings.HasPrefix(msg, "clients lists workflow") {
+			t.Errorf("%s: err = %q, want it to start with the list's name", name, msg)
 		}
 	}
 }

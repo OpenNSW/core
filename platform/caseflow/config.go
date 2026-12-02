@@ -158,7 +158,7 @@ func (c Config) CheckWorkflows(ctx context.Context, artifacts *artifact.Set, cat
 	load := func(list, id string) (workflow.WorkflowDefinition, error) {
 		def, err := workflowdef.Load(ctx, reg, id)
 		if err != nil {
-			return def, fmt.Errorf("flows.%s lists workflow %q, which manifest version %d does not hold: %w", list, id, artifacts.Current(), err)
+			return def, fmt.Errorf("%s lists workflow %q, which manifest version %d does not hold: %w", list, id, artifacts.Current(), err)
 		}
 		return def, nil
 	}
@@ -174,11 +174,11 @@ func (c Config) CheckWorkflows(ctx context.Context, artifacts *artifact.Set, cat
 		}
 		owner, err := c.Clients.Owner(ctx, reg, def)
 		if err != nil {
-			return fmt.Errorf("flows.clients lists workflow %q, in manifest version %d: %w", f.ID, artifacts.Current(), err)
+			return fmt.Errorf("clients lists workflow %q, in manifest version %d: %w", f.ID, artifacts.Current(), err)
 		}
 		for _, role := range owner.Roles {
 			if _, ok := cat.Roles[role]; !ok {
-				return fmt.Errorf("flows.clients lists workflow %q, whose task reads role %q in manifest version %d, which is not in the catalog's roles", f.ID, role, artifacts.Current())
+				return fmt.Errorf("clients lists workflow %q, whose task reads role %q in manifest version %d, which is not in the catalog's roles", f.ID, role, artifacts.Current())
 			}
 		}
 	}

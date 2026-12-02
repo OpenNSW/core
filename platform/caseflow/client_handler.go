@@ -29,7 +29,7 @@ const (
 
 // ClientStartRequest is the body HandleStart reads.
 type ClientStartRequest struct {
-	// WorkflowID is the workflow definition the flow runs, as flows.clients lists it.
+	// WorkflowID is the workflow definition the flow runs, as ClientFlows lists it.
 	WorkflowID string `json:"workflowId"`
 	// FlowID names the flow, so a repeat of the same request is recognised. It is the
 	// workflow instance ID in the engine.
@@ -40,14 +40,14 @@ type ClientStartRequest struct {
 	// the caller's step, so the flow hands it back unchanged.
 	CallbackToken string `json:"callbackToken"`
 	// Attributes are values about the case, such as its applicant's name. A new flow stores
-	// them in cases.attributes, and fills the columns flows.clients.caseColumns maps from
+	// them in cases.attributes, and fills the columns ClientFlows.CaseColumns maps from
 	// them.
 	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 // ClientHandler serves the route another system starts a flow on: it creates the case if it
 // is new, starts the flow, and records this deployment's own OU as an owner of the case.
-// Only the flows flows.clients lists for the calling client can be started. Starting a flow
+// Only the flows ClientFlows lists for the calling client can be started. Starting a flow
 // creates the case if it is new, so the route must be gated on a permission that only systems
 // trusted to do that hold.
 type ClientHandler struct {
@@ -214,7 +214,7 @@ func (h *ClientHandler) allowed(ctx context.Context, workflowID, caseID string) 
 	if !ok {
 		reason := "workflow is not listed for this client"
 		if !h.list.Enabled {
-			reason = "flows.clients is off"
+			reason = "the client flow list is off"
 		}
 		slog.WarnContext(ctx, "caseflow: client flow refused: "+reason, "client", client, "workflowId", workflowID, "caseId", caseID)
 		return ClientFlow{}, false
