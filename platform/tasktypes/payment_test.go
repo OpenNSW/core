@@ -597,11 +597,21 @@ func TestPaymentPlugin_Resume_MissingReference(t *testing.T) {
 
 			got, err := p.Resume(ctx, nil, cancelPayload())
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, ErrNoCheckoutToCancel, "the host maps this to a conflict")
 			assert.Nil(t, got)
 			assert.False(t, svc.cancelCalled)
 		})
 	}
+}
+
+func TestPaymentPlugin_Resume_UnknownCheckoutIsNotFound(t *testing.T) {
+	svc := &fakePaymentService{cancelErr: fmt.Errorf("reference REF-1: %w", payment.ErrTransactionNotFound)}
+	p := NewPaymentPlugin(svc)
+
+	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, cancelPayload())
+
+	require.ErrorIs(t, err, payment.ErrTransactionNotFound, "the host maps this to a conflict")
+	assert.Nil(t, got)
 }
 
 // Resume reads the reference where Execute stored it.

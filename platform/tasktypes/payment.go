@@ -38,6 +38,10 @@ const referenceLifetime = 365 * 24 * time.Hour
 // and where Resume reads it back.
 const referenceNumberKey = "reference_number"
 
+// ErrNoCheckoutToCancel is returned, wrapped, by Resume for a cancel on a step that holds no
+// checkout to close, so a host can answer it as a conflict and not as a server fault.
+var ErrNoCheckoutToCancel = errors.New("payment: the step holds no checkout to cancel")
+
 // NewPaymentPlugin builds the PAYMENT plugin, which opens checkouts through
 // paymentService. paymentService must be non-nil.
 func NewPaymentPlugin(paymentService payment.Service) *PaymentPlugin {
@@ -199,7 +203,7 @@ func (p *PaymentPlugin) Resume(ctx pluginContext, _ json.RawMessage, payload map
 	stepData, _ := ctx.Record.Data[ctx.OutputNamespace].(map[string]any)
 	ref, _ := stepData[referenceNumberKey].(string)
 	if ref == "" {
-		return nil, errors.New("payment: the step holds no checkout to cancel")
+		return nil, ErrNoCheckoutToCancel
 	}
 	token, err := coreplugins.CallbackToken(ctx.Record)
 	if err != nil {
