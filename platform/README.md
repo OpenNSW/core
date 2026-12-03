@@ -45,3 +45,4 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | `tasks/systemcaller` | Completes task steps as the system principal, for code in the service itself |
 | `workflowadmin` | The admin view of a deployment's workflows: a workflow's engine state, and resolving or force-parking a step |
 | `agency` | An officer's view of the cases their organizational unit owns, and of the tasks on them their roles can read |
+| `admindashboard` | The admin dashboard's KPI counts, with a counter of an agency's own tasks; the host can plug in its own counter |
