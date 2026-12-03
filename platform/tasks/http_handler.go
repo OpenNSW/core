@@ -38,6 +38,7 @@ const (
 	errAuthenticationReq    = "authentication required"
 	errForbiddenTaskAction  = "you may not perform this action on this task"
 	errStaleStep            = "this step is no longer active; refetch the task"
+	errStepConflict         = "this step has changed since you loaded it; refetch the task"
 	errFileNotReference     = "a file in the submission is not a file reference; upload it again"
 	errFileNotYours         = "a file in the submission was issued to someone else"
 	errFileExpired          = "a file in the submission has expired; refetch the task and submit again"
@@ -542,6 +543,10 @@ func (h *HTTPHandler) writeCompletion(w http.ResponseWriter, r *http.Request, er
 		slog.InfoContext(ctx, "tasks: stale step", append(logAttrs, "error", err)...)
 		finish(http.StatusConflict, true, "stale_step")
 		httputil.Error(w, r, http.StatusConflict, errStaleStep)
+	case errors.Is(err, orchestrator.ErrStepConflict):
+		slog.InfoContext(ctx, "tasks: step conflict", append(logAttrs, "error", err)...)
+		finish(http.StatusConflict, true, "step_conflict")
+		httputil.Error(w, r, http.StatusConflict, errStepConflict)
 	case errors.Is(err, taskauthzext.ErrUnauthenticated):
 		finish(http.StatusUnauthorized, true, "unauthenticated")
 		httputil.Error(w, r, http.StatusUnauthorized, errAuthenticationReq)

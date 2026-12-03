@@ -1,7 +1,7 @@
 github.com/DATA-DOG/go-sqlmock v1.5.2 h1:OcvFkGmslmlZibjAjaHm3L//6LiuBgolP7OputlJIzU=
 github.com/DATA-DOG/go-sqlmock v1.5.2/go.mod h1:88MAG/4G7SMwSE3CeA0ZKzrT5CiOU3OJ+JlNzwDqpNU=
-github.com/OpenNSW/core v0.0.0-20261201081741-5471ef155aad h1:TZmU9HeJWyPU388pp6NjiiWMkV5EyTfH828uFZ7WdfE=
-github.com/OpenNSW/core v0.0.0-20261201081741-5471ef155aad/go.mod h1:4h6sKjwyWrvy+ErAbt3+Mr4gWyrFenfbJKUYN3uqTwc=
+github.com/OpenNSW/core v0.0.0-20261202163750-7302004a6913 h1:gwTVMHw1badMcNRKayAqwgCVtfUsnh4Wbq6cltYho8o=
+github.com/OpenNSW/core v0.0.0-20261202163750-7302004a6913/go.mod h1:uDLVKWOhBImoxda8hz20PP5GDmxyvXJ9HnbyLHbLOWM=
 github.com/OpenNSW/core/authn v0.4.0 h1:kZNUGp49aAZ1ui19soMKF2qGVOc2os1PyS6UuRpT7UY=
 github.com/OpenNSW/core/authn v0.4.0/go.mod h1:9/yGWkx5t5u0+YBUH4FsaZO6wpq/5WK5tdyOD+yL2Ek=
 github.com/OpenNSW/core/authz v0.1.0 h1:qWM+NObLNEaG6GZ2ZnKYmtkwrtlAmEzIljfpiQw2vbo=

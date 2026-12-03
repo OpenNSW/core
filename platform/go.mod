@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
-	github.com/OpenNSW/core v0.0.0-20261201081741-5471ef155aad
+	github.com/OpenNSW/core v0.0.0-20261202163750-7302004a6913
 	github.com/OpenNSW/core/authn v0.4.0
 	github.com/OpenNSW/core/authz v0.1.0
 	github.com/OpenNSW/core/htmlgen v0.0.0-20261006063237-d8b90361237e

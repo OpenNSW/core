@@ -578,7 +578,8 @@ func TestPaymentPlugin_Resume_SettledCheckoutIsRefused(t *testing.T) {
 
 	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, cancelPayload())
 
-	require.ErrorIs(t, err, payment.ErrPaymentSettled, "the caller maps this to 409")
+	require.ErrorIs(t, err, payment.ErrPaymentSettled)
+	require.ErrorIs(t, err, orchestrator.ErrStepConflict, "the host maps this to 409")
 	assert.Nil(t, got, "a refused cancel completes nothing")
 }
 
@@ -597,7 +598,8 @@ func TestPaymentPlugin_Resume_MissingReference(t *testing.T) {
 
 			got, err := p.Resume(ctx, nil, cancelPayload())
 
-			require.ErrorIs(t, err, ErrNoCheckoutToCancel, "the host maps this to a conflict")
+			require.ErrorIs(t, err, ErrNoCheckoutToCancel)
+			assert.NotErrorIs(t, err, orchestrator.ErrStepConflict, "a missing checkout is a fault, not a stale view")
 			assert.Nil(t, got)
 			assert.False(t, svc.cancelCalled)
 		})
@@ -610,7 +612,8 @@ func TestPaymentPlugin_Resume_UnknownCheckoutIsNotFound(t *testing.T) {
 
 	got, err := p.Resume(resumeCtx(map[string]any{"reference_number": "REF-1"}), nil, cancelPayload())
 
-	require.ErrorIs(t, err, payment.ErrTransactionNotFound, "the host maps this to a conflict")
+	require.ErrorIs(t, err, payment.ErrTransactionNotFound)
+	assert.NotErrorIs(t, err, orchestrator.ErrStepConflict, "an unknown checkout is a fault, not a stale view")
 	assert.Nil(t, got)
 }
 

@@ -1596,6 +1596,31 @@ func TestWriteCompletion_StepNotGuardedIsForbidden(t *testing.T) {
 	assert.Equal(t, "s1", recs[0].Metadata["stepId"])
 }
 
+// A plugin that refuses a call because the step moved on, such as a cancel for a payment that
+// already settled, is a conflict and not a server fault.
+func TestWriteCompletion_StepConflictIsAConflict(t *testing.T) {
+	tests := map[string]error{
+		"the sentinel itself":             orchestrator.ErrStepConflict,
+		"wrapped as the manager wraps it": fmt.Errorf("resume step %q of task %s: %w", "s1", "t1", fmt.Errorf("%w: refused", orchestrator.ErrStepConflict)),
+	}
+	for name, err := range tests {
+		t.Run(name, func(t *testing.T) {
+			client, capture := audit.NewWithCapture()
+			recorder := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+
+			(&HTTPHandler{Audit: client}).writeCompletion(recorder, req, err, nil, FileDiff{}, "taskId", "t1", "stepId", "s1")
+
+			assert.Equal(t, http.StatusConflict, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), errStepConflict)
+			recs := capture.Records()
+			require.Len(t, recs, 1)
+			assert.Equal(t, audit.StatusFailure, recs[0].Status)
+			assert.Equal(t, "step_conflict", recs[0].Metadata["error"])
+		})
+	}
+}
+
 func TestWriteCompletion_InvalidPayloadIsABadRequest(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
