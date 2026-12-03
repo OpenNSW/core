@@ -207,7 +207,11 @@ const priorFlowSep = "-"
 // then resumes the flow it started, rather than starting a second.
 //
 // TODO(OpenNSW/nsw-srilanka#1316): remove once no task dispatched before the change is
-// still open.
+// still open, together with priorFlowSep and what it feeds in service.go:
+// StartRequest.PriorWorkflowID, which only this sets, and priorFlow, the fallback in
+// StartFlow that resumes a flow recorded under the prior ID for the same case and
+// template instead of starting another under the new one. These can be deprecated once no
+// task dispatched before the change is still open.
 func priorFlowID(req ClientStartRequest) string {
 	prior, ok := strings.CutSuffix(req.FlowID, priorFlowSep+req.WorkflowID)
 	if !ok || prior == "" {
