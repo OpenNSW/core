@@ -179,20 +179,6 @@ func TestExternalReview_RetryKeepsFlowID(t *testing.T) {
 	assert.Equal(t, calls[0].body["flowId"], calls[1].body["flowId"])
 }
 
-// A workflow with a "/" can't name a flow on the other side, which no retry changes.
-func TestExternalReview_RefusesWorkflowWithSlash(t *testing.T) {
-	mgr, svc := newReviewService(t, http.StatusOK)
-	p := NewExternalReviewPlugin(mgr, tokenFor, noCaseAttributes{})
-	ctx := reviewContext(map[string]any{"submission": map[string]any{}})
-
-	err := p.Execute(ctx, json.RawMessage(`{"service_id": "agency", "path": "/api/v1/internal/cases/{caseId}/flows", "service_workflow_id": "a/b"}`))
-
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, ErrSuspended)
-	assert.True(t, plugins.IsPermanent(err))
-	assert.Empty(t, svc.calls())
-}
-
 // The case ID is escaped into its path segment.
 func TestExternalReview_EscapesTheCaseID(t *testing.T) {
 	mgr, svc := newReviewService(t, http.StatusOK)

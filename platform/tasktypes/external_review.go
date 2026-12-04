@@ -144,10 +144,6 @@ func (p *ExternalReviewPlugin) dispatchRequest(ctx pluginContext, cfg externalRe
 	if cfg.ServiceWorkflowID == "" {
 		return "", nil, fmt.Errorf("external_review: service_workflow_id is required")
 	}
-	// The workflow is part of the flow's ID, which the other side refuses with a "/".
-	if strings.Contains(cfg.ServiceWorkflowID, "/") {
-		return "", nil, configError(fmt.Errorf("external_review: service_workflow_id %q must not contain \"/\"", cfg.ServiceWorkflowID))
-	}
 	if ctx.Record.CaseID == "" {
 		return "", nil, fmt.Errorf("external_review: the task has no case")
 	}
