@@ -257,9 +257,7 @@ func dispatchFlowID(taskID, workflowID string) string {
 
 // startFlowBody is the body of the other side's client flows route: the workflow to
 // start, the flow's ID (see dispatchFlowID), the data as its input, and callbackToken.
-// priorFlowId is the ID this task's flow had before the workflow was added to it, so a
-// dispatch started under that ID and retried under the new one resumes its flow on the
-// other side. callbackToken is opaque and names the step this dispatch is for; the reviewer calls
+// callbackToken is opaque and names the step this dispatch is for; the reviewer calls
 // back on it, so a late or repeated callback can't complete a later step.
 //
 // data carries only the values declared by the workflow node's input_mapping
@@ -271,8 +269,5 @@ func startFlowBody(record *store.TaskRecord, workflowID string, data any, callba
 		"flowId":        dispatchFlowID(record.TaskID, workflowID),
 		"input":         data,
 		"callbackToken": callbackToken,
-		// TODO: stop sending priorFlowId once no task dispatched
-		// under the bare task ID is still open. The other side ignores a body without it.
-		"priorFlowId": record.TaskID,
 	}
 }

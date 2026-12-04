@@ -106,7 +106,6 @@ func TestExternalReview_DispatchesWithoutReplyToken(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"workflowId":    "review",
 		"flowId":        reviewTaskID + "-review",
-		"priorFlowId":   reviewTaskID,
 		"callbackToken": ownToken(t),
 		"input":         map[string]any{"field": "v1"},
 	}, call.body)
@@ -143,8 +142,7 @@ func TestDispatchFlowID(t *testing.T) {
 }
 
 // A task that starts two of the other side's workflows, such as a payment check and then
-// the officer's review, starts each as its own flow. Both name the task's bare ID as the
-// prior flow ID, which the other side resumes only for the same case and workflow.
+// the officer's review, starts each as its own flow.
 func TestExternalReview_FlowIDPerWorkflow(t *testing.T) {
 	mgr, svc := newReviewService(t, http.StatusOK)
 	p := NewExternalReviewPlugin(mgr, tokenFor, noCaseAttributes{})
@@ -159,9 +157,6 @@ func TestExternalReview_FlowIDPerWorkflow(t *testing.T) {
 	require.Len(t, calls, 2)
 	assert.Equal(t, reviewTaskID+"-payment_confirm", calls[0].body["flowId"])
 	assert.Equal(t, reviewTaskID+"-officer_review", calls[1].body["flowId"])
-	for _, call := range calls {
-		assert.Equal(t, reviewTaskID, call.body["priorFlowId"])
-	}
 }
 
 // A retried dispatch names the same flow, so the other side takes it for a retry.

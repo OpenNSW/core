@@ -43,16 +43,6 @@ type ClientStartRequest struct {
 	// them in cases.attributes, and fills the columns ClientFlows.CaseColumns maps from
 	// them.
 	Attributes map[string]any `json:"attributes,omitempty"`
-	// PriorFlowID, if set, is the ID the caller named this flow by before. When no flow is
-	// recorded under FlowID, a flow recorded under PriorFlowID for the same case and
-	// workflow is the one asked for, and is resumed instead of starting another (see
-	// StartRequest.PriorWorkflowID).
-	//
-	// TODO: the EXTERNAL_REVIEW dispatch sends its task ID here, so a dispatch started
-	// under the bare task ID and retried under "<taskId>-<workflowId>" resumes its flow.
-	// Deprecate it, with VarNames.PriorFlowID, StartRequest.PriorWorkflowID and
-	// Service.priorFlow, once no task dispatched before that change is still open.
-	PriorFlowID string `json:"priorFlowId,omitempty"`
 }
 
 // ClientHandler serves the route another system starts a flow on: it creates the case if it
@@ -89,12 +79,6 @@ type VarNames struct {
 	// CallbackToken holds the token the caller expects the decision back on, when it sent
 	// one.
 	CallbackToken string
-	// PriorFlowID holds the request's priorFlowId, when it sent one: the ID the caller
-	// named the flow by before. It is saved with the flow's other variables. Optional:
-	// blank leaves it out.
-	//
-	// TODO: deprecate with ClientStartRequest.PriorFlowID.
-	PriorFlowID string
 }
 
 // DefaultVarNames names each variable after the start request field, or path parameter,
@@ -105,28 +89,21 @@ var DefaultVarNames = VarNames{
 	CaseID:        "caseId",
 	Input:         "input",
 	CallbackToken: "callbackToken",
-	PriorFlowID:   "priorFlowId",
 }
 
 // check refuses names that are blank, that two variables share, or that start with "_":
 // the engine reserves those names for the variables it sets itself, such as
-// workflow.VarCaseID. PriorFlowID may be blank.
+// workflow.VarCaseID.
 func (n VarNames) check() error {
 	seen := map[string]string{}
-	for _, v := range []struct {
-		field, name string
-		optional    bool
-	}{
-		{"FlowID", n.FlowID, false},
-		{"WorkflowID", n.WorkflowID, false},
-		{"CaseID", n.CaseID, false},
-		{"Input", n.Input, false},
-		{"CallbackToken", n.CallbackToken, false},
-		{"PriorFlowID", n.PriorFlowID, true},
+	for _, v := range []struct{ field, name string }{
+		{"FlowID", n.FlowID},
+		{"WorkflowID", n.WorkflowID},
+		{"CaseID", n.CaseID},
+		{"Input", n.Input},
+		{"CallbackToken", n.CallbackToken},
 	} {
 		switch {
-		case v.optional && v.name == "":
-			continue
 		case strings.TrimSpace(v.name) == "":
 			return fmt.Errorf("caseflow: the %s variable name is required", v.field)
 		case strings.HasPrefix(v.name, "_"):
@@ -143,8 +120,8 @@ func (n VarNames) check() error {
 type ClientHandlerOption func(*ClientHandler)
 
 // WithVarNames names the variables a client flow starts with: the names the deployment's
-// workflows read them by. Every name but PriorFlowID must be set; each one set must differ
-// from the others, and not start with "_".
+// workflows read them by. Every name must be set, differ from the others, and not start
+// with "_".
 func WithVarNames(names VarNames) ClientHandlerOption {
 	return func(h *ClientHandler) { h.vars = names }
 }
@@ -203,7 +180,7 @@ func (h *ClientHandler) HandleStart(w http.ResponseWriter, r *http.Request) {
 	// It is recorded with the flow, so a flow that is recorded is owned, and a retry of a
 	// failed start finds both.
 	f, err := h.flows.StartFlow(ctx, StartRequest{
-		CaseID: caseID, TemplateID: flow.ID, WorkflowID: req.FlowID, PriorWorkflowID: req.PriorFlowID, Vars: vars, Owner: h.list.Owner,
+		CaseID: caseID, TemplateID: flow.ID, WorkflowID: req.FlowID, Vars: vars, Owner: h.list.Owner,
 		Case: caseInfo(req.Attributes, h.list.CaseColumns),
 	})
 	if err != nil {
@@ -289,9 +266,6 @@ func clientVars(names VarNames, caseID string, req ClientStartRequest) (map[stri
 	}
 	if req.CallbackToken != "" {
 		vars[names.CallbackToken] = req.CallbackToken
-	}
-	if names.PriorFlowID != "" && req.PriorFlowID != "" {
-		vars[names.PriorFlowID] = req.PriorFlowID
 	}
 	return vars, nil
 }
