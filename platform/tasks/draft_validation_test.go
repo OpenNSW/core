@@ -141,7 +141,7 @@ func draftValidationFixture(t *testing.T) (*HTTPHandler, *memTaskStore, *resumed
 		step, err := steptemplate.Load(ctx, reg, id)
 		return step.OutputNamespace, err
 	}
-	require.NoError(t, payloadschema.Register(extReg, formOf, namespaceOf))
+	require.NoError(t, payloadschema.Register(extReg, formOf, namespaceOf, nil))
 
 	db := &memTaskStore{record: store.TaskRecord{
 		TaskID: testTaskID, TaskWorkflowID: "task-wf", ActiveStepID: "step-1", ActiveTaskTemplateID: "form-step", ManifestVersion: 1,

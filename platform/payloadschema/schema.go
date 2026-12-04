@@ -22,8 +22,8 @@ import (
 // trader app's Ajv instance (JSON Forms' createAjv, with ajv-formats in its
 // default "full" mode) reads it. It compiles afresh on every call, as the
 // other artifact templates are parsed on every use, so an edited form applies
-// at once.
-func compile(schema []byte) (*jsonschema.Schema, error) {
+// at once. vocabularies are applied beside the forms' own.
+func compile(schema []byte, vocabularies ...*jsonschema.Vocabulary) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
 	if err != nil {
 		return nil, fmt.Errorf("payload schema: parse schema: %w", err)
@@ -44,6 +44,9 @@ func compile(schema []byte) (*jsonschema.Schema, error) {
 	c.RegisterVocabulary(ajvDateLimit)
 	// The trader app's file control reads x-file; neither library does.
 	c.RegisterVocabulary(xFileRules)
+	for _, v := range vocabularies {
+		c.RegisterVocabulary(v)
+	}
 	c.AssertVocabs()
 
 	const location = "form.json"
