@@ -90,6 +90,7 @@ Write clear, descriptive commit messages:
 
 Before submitting a pull request, ensure:
 
+-   [ ] You have signed the [Contributor License Agreement](../../CONTRIBUTING.md#contributor-license-agreement).
 -   [ ] Code follows project style guidelines.
 -   [ ] All tests pass locally.
 -   [ ] New code includes appropriate tests.
