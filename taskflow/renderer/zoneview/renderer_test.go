@@ -295,6 +295,45 @@ func TestRender_HandlesKeepDeclarationOrder(t *testing.T) {
 	}
 }
 
+// A handle's pre_confirm reaches the view as the section declares it; a handle
+// without one carries none.
+func TestRender_CarriesHandlePreConfirm(t *testing.T) {
+	r := newTestRenderer(t)
+	const config = `{
+	  "id": "test:render",
+	  "sections": {
+	    "form": {
+	      "templateId": "t",
+	      "projector": "MARKDOWN",
+	      "handles": [
+	        { "command": "submit", "label": "Submit",
+	          "pre_confirm": { "title": "Submit CusDec?", "description": "Customs receives it at once." } },
+	        { "command": "verify", "label": "Verify", "pre_confirm": { "skip": true } },
+	        { "command": "save_as_draft", "label": "Save as Draft" }
+	      ]
+	    }
+	  },
+	  "states": {
+	    "PENDING_USER": { "actions": [{ "command": "submit" }, { "command": "verify" }, { "command": "save_as_draft" }] }
+	  }
+	}`
+
+	view := decodeView(t, render(t, r, config, tfrenderer.Facts{State: "PENDING_USER"}))
+	if len(view) != 1 || len(view[0].Handles) != 3 {
+		t.Fatalf("got view %v, want one component with 3 handles", view)
+	}
+	want := []*HandlePreConfirm{
+		{Title: "Submit CusDec?", Description: "Customs receives it at once."},
+		{Skip: true},
+		nil,
+	}
+	for i, h := range view[0].Handles {
+		if (h.PreConfirm == nil) != (want[i] == nil) || (want[i] != nil && *h.PreConfirm != *want[i]) {
+			t.Errorf("%s pre_confirm: got %+v, want %+v", h.Command, h.PreConfirm, want[i])
+		}
+	}
+}
+
 func TestResolveLayout(t *testing.T) {
 	cfg := TaskTemplateConfig{
 		Layouts: map[string][]string{"main": {"b", "a"}},
