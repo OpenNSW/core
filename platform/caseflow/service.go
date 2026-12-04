@@ -63,7 +63,9 @@ type StartRequest struct {
 	// flow by. When no flow is recorded under WorkflowID, a flow recorded under this one
 	// for the same case and template is the flow asked for, and is resumed instead of
 	// starting another. One recorded for another case or template is not, and a new flow
-	// starts under WorkflowID.
+	// starts under WorkflowID. ClientHandler sets it from the request's priorFlowId.
+	//
+	// TODO: deprecate with ClientStartRequest.PriorFlowID.
 	PriorWorkflowID string
 	// Vars seeds the workflow variables. They are recorded with the flow, so a retried
 	// start runs with the first request's variables.

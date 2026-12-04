@@ -31,7 +31,7 @@ const testMaxRequestBytes = 1 << 20
 var catalogClients = map[string]string{"intake": "INTAKE_CLIENT", "lab": "LAB_CLIENT"}
 
 // testVarNames are the names the tests' handlers give a client flow's variables.
-var testVarNames = VarNames{FlowID: "flowRef", WorkflowID: "flowKind", CaseID: "caseRef", Input: "payload", CallbackToken: "replyToken"}
+var testVarNames = VarNames{FlowID: "flowRef", WorkflowID: "flowKind", CaseID: "caseRef", Input: "payload", CallbackToken: "replyToken", PriorFlowID: "priorRef"}
 
 // mustClientHandler builds a handler for list over flows, with the catalog's clients and
 // testVarNames.
@@ -168,6 +168,56 @@ func TestClientHandlerWithoutCallbackToken(t *testing.T) {
 	}
 }
 
+// The request's priorFlowId is saved with the flow's variables, unless it sent none or
+// the handler names no variable for it.
+func TestClientHandlerSavesPriorFlowID(t *testing.T) {
+	body := `{"workflowId":"notice","flowId":"task-1-notice","priorFlowId":"task-1"}`
+	payload := func(repo *memRepo) map[string]any {
+		t.Helper()
+		var vars map[string]any
+		if err := json.Unmarshal(repo.flows["task-1-notice"].Payload, &vars); err != nil {
+			t.Fatal(err)
+		}
+		return vars
+	}
+	t.Run("saved", func(t *testing.T) {
+		h, repo, wm := newClientHandler(t, clientFlows)
+		if rec := post(h, intake, body); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+		}
+		if got := wm.starts[0].vars[testVarNames.PriorFlowID]; got != "task-1" {
+			t.Errorf("started with %s = %v, want task-1", testVarNames.PriorFlowID, got)
+		}
+		if got := payload(repo)[testVarNames.PriorFlowID]; got != "task-1" {
+			t.Errorf("saved %s = %v, want task-1", testVarNames.PriorFlowID, got)
+		}
+	})
+	t.Run("not sent", func(t *testing.T) {
+		h, repo, _ := newClientHandler(t, clientFlows)
+		if rec := post(h, intake, `{"workflowId":"notice","flowId":"task-1-notice"}`); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+		}
+		if got, ok := payload(repo)[testVarNames.PriorFlowID]; ok {
+			t.Errorf("saved %s = %v without one in the request", testVarNames.PriorFlowID, got)
+		}
+	})
+	t.Run("no variable named", func(t *testing.T) {
+		names := testVarNames
+		names.PriorFlowID = ""
+		repo, wm := newMemRepo(), &startCapture{}
+		h, err := NewClientHandler(newService(t, repo, wm), clientFlows, catalogClients, testMaxRequestBytes, WithVarNames(names))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := post(h, intake, body); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+		}
+		if _, ok := payload(repo)[""]; ok || len(payload(repo)) != 4 {
+			t.Errorf("saved %v, want only the four required variables", payload(repo))
+		}
+	})
+}
+
 // A repeat of the same request is answered from the recorded flow, which has its owner.
 func TestClientHandlerRepeat(t *testing.T) {
 	h, repo, wm := newClientHandler(t, clientFlows)
@@ -278,7 +328,7 @@ func TestClientHandlerDefaultVarNames(t *testing.T) {
 
 // Each variable is named after the start request field, or path parameter, it holds.
 func TestDefaultVarNames(t *testing.T) {
-	want := VarNames{FlowID: "flowId", WorkflowID: "workflowId", CaseID: "caseId", Input: "input", CallbackToken: "callbackToken"}
+	want := VarNames{FlowID: "flowId", WorkflowID: "workflowId", CaseID: "caseId", Input: "input", CallbackToken: "callbackToken", PriorFlowID: "priorFlowId"}
 	if DefaultVarNames != want {
 		t.Errorf("DefaultVarNames = %+v, want %+v", DefaultVarNames, want)
 	}
@@ -301,6 +351,9 @@ func TestNewClientHandlerChecksVarNames(t *testing.T) {
 		"case ID as flow ID":   with(func(n *VarNames) { n.CaseID = n.FlowID }),
 		"input as callback":    with(func(n *VarNames) { n.Input = n.CallbackToken }),
 		"underscore":           with(func(n *VarNames) { n.Input = "_anything" }),
+		"spaces prior flow ID": with(func(n *VarNames) { n.PriorFlowID = "   " }),
+		"prior as flow ID":     with(func(n *VarNames) { n.PriorFlowID = n.FlowID }),
+		"underscore prior":     with(func(n *VarNames) { n.PriorFlowID = "_prior" }),
 	}
 	for _, name := range []string{
 		workflow.VarCaseID, workflow.VarManifestVersion, workflow.VarSplitNodeID,
@@ -314,7 +367,7 @@ func TestNewClientHandlerChecksVarNames(t *testing.T) {
 			t.Errorf("%s: NewClientHandler(%+v) = %v, %v; want an error", label, names, h, err)
 		}
 	}
-	for _, names := range []VarNames{DefaultVarNames, testVarNames, with(func(n *VarNames) { n.CaseID = "case_id" })} {
+	for _, names := range []VarNames{DefaultVarNames, testVarNames, with(func(n *VarNames) { n.CaseID = "case_id" }), with(func(n *VarNames) { n.PriorFlowID = "" })} {
 		repo, wm := newMemRepo(), &startCapture{}
 		if _, err := NewClientHandler(newService(t, repo, wm), clientFlows, catalogClients, testMaxRequestBytes, WithVarNames(names)); err != nil {
 			t.Errorf("NewClientHandler(%+v): %v", names, err)
@@ -403,8 +456,9 @@ func TestClientHandlerTwoWorkflowsFromOneTask(t *testing.T) {
 }
 
 // A dispatch started before the dispatching side added the workflow to the flow ID (flow
-// "task-1") and retried after it ("task-1-notice") resumes the flow it started. A prior
-// flow for another workflow or case is not that flow, so a new one starts under the new ID.
+// "task-1") and retried after it ("task-1-notice", priorFlowId "task-1") resumes the flow
+// it started. A prior flow for another workflow or case is not that flow, and neither is
+// one the request does not name, so a new one starts under the new ID.
 func TestClientHandlerPriorFlowID(t *testing.T) {
 	list := clientFlows
 	list.Workflows = []ClientFlow{{ID: "notice", Clients: []string{"intake"}}, {ID: "receipt", Clients: []string{"intake"}}}
@@ -418,20 +472,28 @@ func TestClientHandlerPriorFlowID(t *testing.T) {
 		wantStarts []string // the workflows started
 	}{
 		"retry of a started prior flow": {
-			prior: prior("C1", "notice", StatusStarted), body: `{"workflowId":"notice","flowId":"task-1-notice"}`,
+			prior: prior("C1", "notice", StatusStarted), body: `{"workflowId":"notice","flowId":"task-1-notice","priorFlowId":"task-1"}`,
 			wantFlow: "task-1",
 		},
 		"retry of a prior flow that failed to start": {
-			prior: prior("C1", "notice", StatusStarting), body: `{"workflowId":"notice","flowId":"task-1-notice"}`,
+			prior: prior("C1", "notice", StatusStarting), body: `{"workflowId":"notice","flowId":"task-1-notice","priorFlowId":"task-1"}`,
 			wantFlow: "task-1", wantStarts: []string{"task-1"},
 		},
 		"another workflow from the same task": {
-			prior: prior("C1", "notice", StatusStarted), body: `{"workflowId":"receipt","flowId":"task-1-receipt"}`,
+			prior: prior("C1", "notice", StatusStarted), body: `{"workflowId":"receipt","flowId":"task-1-receipt","priorFlowId":"task-1"}`,
 			wantFlow: "task-1-receipt", wantStarts: []string{"task-1-receipt"},
 		},
 		"prior flow on another case": {
-			prior: prior("C2", "notice", StatusStarted), body: `{"workflowId":"notice","flowId":"task-1-notice"}`,
+			prior: prior("C2", "notice", StatusStarted), body: `{"workflowId":"notice","flowId":"task-1-notice","priorFlowId":"task-1"}`,
 			wantFlow: "task-1-notice", wantStarts: []string{"task-1-notice"},
+		},
+		"no priorFlowId": {
+			prior: prior("C1", "notice", StatusStarted), body: `{"workflowId":"notice","flowId":"task-1-notice"}`,
+			wantFlow: "task-1-notice", wantStarts: []string{"task-1-notice"},
+		},
+		"priorFlowId names no flow": {
+			prior: prior("C1", "notice", StatusStarted), body: `{"workflowId":"notice","flowId":"task-2-notice","priorFlowId":"task-2"}`,
+			wantFlow: "task-2-notice", wantStarts: []string{"task-2-notice"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -458,21 +520,6 @@ func TestClientHandlerPriorFlowID(t *testing.T) {
 				t.Errorf("flows = %v, want only the prior one", repo.flows)
 			}
 		})
-	}
-}
-
-func TestPriorFlowID(t *testing.T) {
-	for _, tc := range []struct{ flowID, workflowID, want string }{
-		{"task-1-notice", "notice", "task-1"},
-		{"0b6f3f6e-3c1a-4c55-9a1e-6d1f2f3a4b5c-lot-review", "lot-review", "0b6f3f6e-3c1a-4c55-9a1e-6d1f2f3a4b5c"},
-		{"task-1", "notice", ""},         // the old form, or another caller's ID
-		{"task-1notice", "notice", ""},   // no separator
-		{"-notice", "notice", ""},        // no task ID before it
-		{"task-1-notice", "receipt", ""}, // another workflow's suffix
-	} {
-		if got := priorFlowID(ClientStartRequest{FlowID: tc.flowID, WorkflowID: tc.workflowID}); got != tc.want {
-			t.Errorf("priorFlowID(%q, %q) = %q, want %q", tc.flowID, tc.workflowID, got, tc.want)
-		}
 	}
 }
 
