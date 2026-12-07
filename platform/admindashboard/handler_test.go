@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,28 @@ func TestHandleGetSummary_ReturnsTheCountersSummary(t *testing.T) {
 	assert.True(t, counter.since.Equal(since), "since is passed through as given")
 }
 
+func TestHandleGetSummary_ReadsSinceInEveryOffsetForm(t *testing.T) {
+	for name, tc := range map[string]struct {
+		query string
+		want  time.Time
+	}{
+		"+ unencoded":        {"since=2026-12-03T00:00:00+05:30", since},
+		"+ encoded":          {"since=2026-12-03T00:00:00%2B05:30", since},
+		"- offset":           {"since=2026-12-03T00:00:00-05:00", time.Date(2026, 12, 3, 0, 0, 0, 0, time.FixedZone("", -5*3600))},
+		"UTC":                {"since=2026-12-02T18:30:00Z", time.Date(2026, 12, 2, 18, 30, 0, 0, time.UTC)},
+		"other params first": {"x=1&since=2026-12-02T18:30:00Z", time.Date(2026, 12, 2, 18, 30, 0, 0, time.UTC)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			counter := &stubCounter{summary: newSummary(ModeAgency)}
+
+			rec := get(t, NewHandler(counter), "/summary?"+tc.query, true)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.True(t, counter.since.Equal(tc.want), "got %v, want %v", counter.since, tc.want)
+		})
+	}
+}
+
 func TestHandleGetSummary_RequiresAPrincipal(t *testing.T) {
 	counter := &stubCounter{}
 
@@ -73,8 +96,10 @@ func TestHandleGetSummary_RequiresAPrincipal(t *testing.T) {
 
 func TestHandleGetSummary_RequiresSince(t *testing.T) {
 	for name, target := range map[string]string{
-		"missing":     "/summary",
-		"not RFC3339": "/summary?since=2026-12-03",
+		"missing":       "/summary",
+		"not RFC3339":   "/summary?since=2026-12-03",
+		"encoded space": "/summary?since=2026-12-03T00:00:00%2005:30",
+		"bad escape":    "/summary?since=2026-12-03T00:00:00%ZZ05:30",
 	} {
 		t.Run(name, func(t *testing.T) {
 			counter := &stubCounter{}
@@ -92,4 +117,11 @@ func TestHandleGetSummary_CounterErrorIs500(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "db down", "the cause is logged, not returned")
+}
+
+func TestHandleGetSummary_NilSummaryIs500(t *testing.T) {
+	rec := get(t, NewHandler(&stubCounter{}), "/summary?since=2026-12-03T00:00:00Z", true)
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.NotEqual(t, "null", strings.TrimSpace(rec.Body.String()))
 }

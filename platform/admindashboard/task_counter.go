@@ -25,7 +25,7 @@ func NewTaskCounter(db *sql.DB, ownRoles []string) *TaskCounter {
 }
 
 // Summary counts the agency's tasks created since since, still open, completed since since,
-// and waiting on its officer (PENDING_USER or PENDING_PAYMENT).
+// and waiting on its officer (PENDING_USER).
 func (c *TaskCounter) Summary(ctx context.Context, since time.Time) (*Summary, error) {
 	out := newSummary(ModeAgency)
 	if len(c.ownRoles) == 0 {
@@ -43,7 +43,7 @@ func (c *TaskCounter) Summary(ctx context.Context, since time.Time) (*Summary, e
 	query := `SELECT count(*) FILTER (WHERE t.created_at >= $1),` +
 		` count(*) FILTER (WHERE t.state = 'COMPLETED' AND t.updated_at >= $2),` +
 		` count(*) FILTER (WHERE COALESCE(t.state, '') NOT IN ('COMPLETED', 'CANCELLED')),` +
-		` count(*) FILTER (WHERE t.state IN ('PENDING_USER', 'PENDING_PAYMENT'))` +
+		` count(*) FILTER (WHERE t.state = 'PENDING_USER')` +
 		` FROM taskflow_tasks t` +
 		` WHERE COALESCE(t.task_type, '') <> 'SYSTEM'` +
 		` AND EXISTS (SELECT 1 FROM taskflow_task_roles r WHERE r.task_id = t.task_id AND r.role IN (` + strings.Join(roles, ",") + `))`

@@ -4,7 +4,10 @@
 package admindashboard
 
 import (
+	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/OpenNSW/core/httputil"
@@ -37,16 +40,36 @@ func (h *Handler) HandleGetSummary(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, r, http.StatusUnauthorized, errUnauthorized)
 		return
 	}
-	since, err := time.Parse(time.RFC3339, r.URL.Query().Get("since"))
+	since, err := parseSince(r)
 	if err != nil {
 		httputil.Error(w, r, http.StatusBadRequest, errSinceRequired)
 		return
 	}
 
 	summary, err := h.counter.Summary(ctx, since)
+	if err == nil && summary == nil {
+		err = errors.New("counter returned no summary")
+	}
 	if err != nil {
 		httputil.InternalServerError(w, r, "failed to build the admin dashboard", err)
 		return
 	}
 	httputil.JSON(w, http.StatusOK, summary)
+}
+
+// parseSince reads since from the raw query with path decoding, so an unencoded "+" in an
+// offset such as +05:30 stays a "+" instead of becoming a space as r.URL.Query() would make it.
+func parseSince(r *http.Request) (time.Time, error) {
+	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
+		key, value, _ := strings.Cut(pair, "=")
+		if k, err := url.PathUnescape(key); err != nil || k != "since" {
+			continue
+		}
+		raw, err := url.PathUnescape(value)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return time.Parse(time.RFC3339, raw)
+	}
+	return time.Time{}, errors.New("since is missing")
 }

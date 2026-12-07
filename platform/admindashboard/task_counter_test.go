@@ -59,6 +59,18 @@ func TestTaskCounter_LeavesOutSystemTasks(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet(), "the query must exclude SYSTEM tasks")
 }
 
+func TestTaskCounter_AwaitingUserCountsOnlyPendingUser(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectQuery(`, count\(\*\) FILTER \(WHERE t\.state = 'PENDING_USER'\) FROM taskflow_tasks t`).
+		WithArgs(since, since, "officer").
+		WillReturnRows(sqlmock.NewRows(countColumns).AddRow(0, 0, 0, 0))
+
+	_, err := NewTaskCounter(db, []string{"officer"}).Summary(context.Background(), since)
+
+	require.NoError(t, err)
+	assert.NoError(t, mock.ExpectationsWereMet(), "a task waiting on a payment is not waiting on the officer")
+}
+
 func TestTaskCounter_NoOwnRolesCountsNothing(t *testing.T) {
 	for name, roles := range map[string][]string{"nil": nil, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
