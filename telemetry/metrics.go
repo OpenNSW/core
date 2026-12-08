@@ -13,15 +13,42 @@ import (
 	otelruntime "go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 )
 
 const dbMetricsScope = "github.com/OpenNSW/core/telemetry/db"
 
 // StartRuntimeMetrics registers standard Go runtime metrics (goroutines,
+// memory, GC) on mp. A nil mp uses a no-op meter provider.
+func StartRuntimeMetrics(mp metric.MeterProvider) error {
+	if mp == nil {
+		mp = metricnoop.NewMeterProvider()
+	}
+	return otelruntime.Start(otelruntime.WithMeterProvider(mp))
+}
+
+// StartRuntimeMetrics registers standard Go runtime metrics (goroutines,
 // memory, GC) on p's meter provider. When metrics export is off, the provider
 // is a no-op and no metrics are exported.
 func (p *Provider) StartRuntimeMetrics() error {
-	return otelruntime.Start(otelruntime.WithMeterProvider(p.MeterProvider()))
+	return StartRuntimeMetrics(p.MeterProvider())
+}
+
+// RegisterDBStats registers OpenTelemetry observable instruments reporting
+// database/sql connection pool statistics on mp.
+//
+// poolName is attached as the db.client.connection.pool.name attribute and
+// defaults to "default" when empty. A nil mp uses a no-op meter provider.
+// The returned function unregisters the callback and should be called before
+// closing db.
+func RegisterDBStats(mp metric.MeterProvider, db *sql.DB, poolName string) (func() error, error) {
+	if db == nil {
+		return nil, errors.New("telemetry: db cannot be nil")
+	}
+	if mp == nil {
+		mp = metricnoop.NewMeterProvider()
+	}
+	return registerDBStats(mp, db.Stats, poolName)
 }
 
 // RegisterDBStats registers OpenTelemetry observable instruments reporting
@@ -31,10 +58,7 @@ func (p *Provider) StartRuntimeMetrics() error {
 // defaults to "default" when empty. The returned function unregisters the
 // callback and should be called before closing db.
 func (p *Provider) RegisterDBStats(db *sql.DB, poolName string) (func() error, error) {
-	if db == nil {
-		return nil, errors.New("telemetry: db cannot be nil")
-	}
-	return registerDBStats(p.MeterProvider(), db.Stats, poolName)
+	return RegisterDBStats(p.MeterProvider(), db, poolName)
 }
 
 func registerDBStats(mp metric.MeterProvider, statsFn func() sql.DBStats, poolName string) (func() error, error) {
