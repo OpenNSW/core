@@ -208,6 +208,13 @@ type WorkflowDefinition struct {
 	// Edges defines the directed connections between nodes, including
 	// any conditional logic required for branching.
 	Edges []Edge `json:"edges"`
+
+	// InlineSubgraphRootID is set internally by extractSubGraph for child workflows
+	// extracted from BATCH_SPLIT or PARALLEL_SPLIT gateways. It carries the owning
+	// workflow definition's ID so lifecycle observers can distinguish synthetic inline
+	// branches from standalone or SPLIT_TASK child workflows while preserving the real
+	// DefinitionID for nodes inside the branch.
+	InlineSubgraphRootID string `json:"inline_subgraph_root_id,omitempty"`
 }
 
 // BatchGatewayConfig configures item-level partitioning for a BATCH_SPLIT gateway node.

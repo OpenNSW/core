@@ -67,8 +67,7 @@ func (g *graphInterpreter) handleBatchSplitGateway(ctx workflow.Context, nodeInf
 		if err := g.setBatchOutputs(node, nil); err != nil {
 			return err
 		}
-		nodeInfo.Status = NodeStatusCompleted
-		nodeInfo.UpdatedAt = workflow.Now(ctx)
+		g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
 		return g.skipToJoinOutEdge(ctx, joinNodeID)
 	}
 
@@ -136,8 +135,7 @@ func (g *graphInterpreter) handleBatchSplitGateway(ctx workflow.Context, nodeInf
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("BATCH_SPLIT %s partitioned %d items into %d partitions", node.ID, len(items), len(partitions)))
 
-	nodeInfo.Status = NodeStatusCompleted
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
 	return g.skipToJoinOutEdge(ctx, joinNodeID)
 }
 
@@ -334,8 +332,7 @@ func (g *graphInterpreter) handleBatchJoinGateway(ctx workflow.Context, nodeInfo
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("BATCH_JOIN node %s: batch_join.gateway_node_id is required", node.ID))
 	}
 
-	nodeInfo.Status = NodeStatusCompleted
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
 
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("BATCH_JOIN %s completed (paired with %s)", node.ID, config.GatewayNodeID))
@@ -352,8 +349,12 @@ func (g *graphInterpreter) skipToJoinOutEdge(ctx workflow.Context, joinNodeID st
 	// Mark the join node as completed.
 	joinInfo := g.instance.NodeInfo[joinNodeID]
 	if joinInfo != nil {
-		joinInfo.Status = NodeStatusCompleted
-		joinInfo.UpdatedAt = workflow.Now(ctx)
+		if joinNode := g.nodes[joinNodeID]; joinNode != nil {
+			g.markNodeCompleted(ctx, joinInfo, joinNode, OutcomeCompleted)
+		} else {
+			joinInfo.Status = NodeStatusCompleted
+			joinInfo.UpdatedAt = workflow.Now(ctx)
+		}
 	}
 
 	joinOutEdges := g.outEdges[joinNodeID]
@@ -532,10 +533,16 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		}
 	}
 
+	rootID := def.InlineSubgraphRootID
+	if rootID == "" {
+		rootID = def.ID
+	}
+
 	return WorkflowDefinition{
-		ID:    def.ID + "_batch_" + startNodeID,
-		Name:  def.Name + " (batch sub-graph)",
-		Nodes: subNodes,
-		Edges: subEdges,
+		ID:                   def.ID + "_batch_" + startNodeID,
+		Name:                 def.Name + " (batch sub-graph)",
+		Nodes:                subNodes,
+		Edges:                subEdges,
+		InlineSubgraphRootID: rootID,
 	}
 }

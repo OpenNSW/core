@@ -50,7 +50,7 @@ func newSuspendingEnv(t *testing.T) (*testsuite.TestWorkflowEnvironment, Workflo
 			runs++
 			return TaskResult{Suspended: true}, nil
 		})
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	return env, def, &runs
 }
 
@@ -179,7 +179,7 @@ func TestCompletionBeforeTheActivityReturnsIsKept(t *testing.T) {
 	env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
 	env.OnActivity("ExecuteTaskActivity", mock.Anything, "FORM", mock.Anything, mock.Anything, mock.Anything).
 		After(time.Minute).Return(TaskResult{Suspended: true}, nil)
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	var early *updateOutcome
 	env.RegisterDelayedCallback(func() {
@@ -219,7 +219,7 @@ func TestCompletionForASynchronousStepIsRejected(t *testing.T) {
 		Return(TaskResult{Output: map[string]any{}}, nil)
 	env.OnActivity("ExecuteTaskActivity", mock.Anything, "FORM", mock.Anything, mock.Anything, mock.Anything).
 		Return(TaskResult{Suspended: true}, nil)
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	var stale, current *updateOutcome
 	env.RegisterDelayedCallback(func() {
@@ -293,7 +293,7 @@ func TestForceParkBeforeSynchronousActivityReturnsParksTheNode(t *testing.T) {
 	env.RegisterActivityWithOptions(acts.AdminParkActivity, activity.RegisterOptions{Name: "AdminParkActivity"})
 	env.OnActivity("ExecuteTaskActivity", mock.Anything, "FORM", mock.Anything, mock.Anything, mock.Anything).
 		After(time.Minute).Return(TaskResult{Output: map[string]any{"decision": "sync"}}, nil)
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	var parkedOutcome *updateOutcome
 	var parkedNode NodeInfo

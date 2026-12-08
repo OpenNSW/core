@@ -29,8 +29,8 @@ func (s *BatchGatewayTestSuite) newBatchMappingTestEnv() *testsuite.TestWorkflow
 	env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
 	env.RegisterActivityWithOptions(acts.AdminParkActivity, activity.RegisterOptions{Name: "AdminParkActivity"})
 	env.RegisterWorkflowWithOptions(GraphInterpreterWorkflow, workflow.RegisterOptions{Name: "GraphInterpreterWorkflow"})
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
-		func(_ context.Context, workflowID string, _ map[string]any, _ int64) error {
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, workflowID string, _ map[string]any, _ int64, _ CompletionRef) error {
 			if strings.Contains(workflowID, "--") {
 				return fmt.Errorf("workflow %s not found in host registry", workflowID)
 			}
