@@ -178,6 +178,17 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 		g.instance.AuditTrail = append(g.instance.AuditTrail,
 			fmt.Sprintf("node %s parked for admin intervention: %s", node.ID, nodeInfo.LastError))
 
+		g.emit(ctx, LifecycleEvent{
+			Kind:           EventNodeParked,
+			NodeID:         node.ID,
+			NodeType:       node.Type,
+			GatewayType:    node.GatewayType,
+			TaskTemplateID: node.TaskTemplateID,
+			ParkCategory:   nodeInfo.ParkCategory,
+			ActivationID:   nodeInfo.ActivationID,
+			Seq:            nodeInfo.Seq,
+		})
+
 		notified := g.notifyAdminPark(ctx, node, nodeInfo)
 
 		sig, err := g.awaitAdminResolution(ctx, nodeInfo.ActivationID)
@@ -198,6 +209,17 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 
 		switch sig.Action {
 		case AdminActionAbort:
+			g.emit(ctx, LifecycleEvent{
+				Kind:           EventNodeAdminResolved,
+				NodeID:         node.ID,
+				NodeType:       node.Type,
+				GatewayType:    node.GatewayType,
+				TaskTemplateID: node.TaskTemplateID,
+				Outcome:        OutcomeAborted,
+				ParkCategory:   nodeInfo.ParkCategory,
+				ActivationID:   nodeInfo.ActivationID,
+				Seq:            nodeInfo.Seq,
+			})
 			nodeInfo.Status = NodeStatusFailed
 			return &terminalAdminError{err: cause}
 
@@ -211,9 +233,31 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 				workflow.GetLogger(ctx).Warn("complete is not supported for GATEWAY nodes; use Retry after correcting variables, or Abort", "node_id", node.ID)
 				continue
 			}
-			return g.completeParkedNode(ctx, nodeInfo, outEdges, sig.WorkflowVariablesPatch)
+			g.emit(ctx, LifecycleEvent{
+				Kind:           EventNodeAdminResolved,
+				NodeID:         node.ID,
+				NodeType:       node.Type,
+				GatewayType:    node.GatewayType,
+				TaskTemplateID: node.TaskTemplateID,
+				Outcome:        OutcomeAdminCompleted,
+				ParkCategory:   nodeInfo.ParkCategory,
+				ActivationID:   nodeInfo.ActivationID,
+				Seq:            nodeInfo.Seq,
+			})
+			return g.completeParkedNode(ctx, nodeInfo, node, outEdges, sig.WorkflowVariablesPatch)
 
 		case AdminActionRetry:
+			g.emit(ctx, LifecycleEvent{
+				Kind:           EventNodeAdminResolved,
+				NodeID:         node.ID,
+				NodeType:       node.Type,
+				GatewayType:    node.GatewayType,
+				TaskTemplateID: node.TaskTemplateID,
+				Outcome:        OutcomeRetried,
+				ParkCategory:   nodeInfo.ParkCategory,
+				ActivationID:   nodeInfo.ActivationID,
+				Seq:            nodeInfo.Seq,
+			})
 			applyVariablesPatch(g.instance.WorkflowVariables, sig.WorkflowVariablesPatch)
 			nodeInfo.Status = NodeStatusRunning
 			nodeInfo.LastError = ""
@@ -228,7 +272,7 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 			// This bypasses executeNode, so it must mint a fresh activation itself: without this, a
 			// retried node would re-dispatch under the same ActivationID as its failed run, and a
 			// stale completion of that earlier attempt (if one ever arrived) would match the retry.
-			g.mintActivation(nodeInfo, node)
+			g.mintActivation(ctx, nodeInfo, node)
 			retryErr := g.dispatchNodeHandler(ctx, nodeInfo, node, outEdges)
 			if retryErr == nil {
 				return nil
@@ -316,15 +360,25 @@ func applyVariablesPatch(vars, patch map[string]any) {
 
 // completeParkedNode marks a parked node Completed and transitions onward via its first
 // outgoing edge, applying patch to WorkflowVariables first (a nil or empty patch changes nothing).
-func (g *graphInterpreter) completeParkedNode(ctx workflow.Context, nodeInfo *NodeInfo, outEdges []Edge, patch map[string]any) error {
+func (g *graphInterpreter) completeParkedNode(ctx workflow.Context, nodeInfo *NodeInfo, node *Node, outEdges []Edge, patch map[string]any) error {
 	applyVariablesPatch(g.instance.WorkflowVariables, patch)
-	nodeInfo.Status = NodeStatusCompleted
 	nodeInfo.LastError = ""
 	nodeInfo.ParkCategory = ""
 	nodeInfo.InputMapping = nil
 	nodeInfo.OutputMapping = nil
 	nodeInfo.CachedTaskResult = nil
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	now := g.markNodeCompleted(ctx, nodeInfo, node, OutcomeAdminCompleted)
+	if node.Type == NodeTypeEnd {
+		g.emit(ctx, LifecycleEvent{
+			Kind:         EventWorkflowCompleted,
+			NodeID:       nodeInfo.ID,
+			NodeType:     NodeTypeEnd,
+			Outcome:      OutcomeAdminCompleted,
+			Duration:     now.Sub(g.startedAt),
+			ActivationID: nodeInfo.ActivationID,
+			Seq:          nodeInfo.Seq,
+		})
+	}
 	if len(outEdges) > 0 {
 		return g.transitionTo(ctx, outEdges[0])
 	}

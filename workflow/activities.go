@@ -91,9 +91,23 @@ func (a *Activities) ExecuteTaskActivity(ctx context.Context, taskTemplateID str
 	return TaskResult{Output: res}, nil
 }
 
+// CompletionRef carries graph metadata about the END node that completed a workflow.
+type CompletionRef struct {
+	// DefinitionID is the workflow definition ID (WorkflowDefinition.ID).
+	DefinitionID string `json:"definition_id,omitempty"`
+	// EndNodeID is the specific END node ID (Node.ID) that terminated execution.
+	EndNodeID string `json:"end_node_id,omitempty"`
+}
+
 // WorkflowCompletedActivity is a Temporal activity that executes when a workflow completes successfully.
-func (a *Activities) WorkflowCompletedActivity(ctx context.Context, workflowID string, finalContext map[string]any, seq int64) error {
-	return a.WorkflowCompletedActivityHandler(ctx, WorkflowCompletion{WorkflowID: workflowID, Seq: seq, FinalVariables: finalContext})
+func (a *Activities) WorkflowCompletedActivity(ctx context.Context, workflowID string, finalContext map[string]any, seq int64, ref CompletionRef) error {
+	return a.WorkflowCompletedActivityHandler(ctx, WorkflowCompletion{
+		WorkflowID:     workflowID,
+		Seq:            seq,
+		DefinitionID:   ref.DefinitionID,
+		EndNodeID:      ref.EndNodeID,
+		FinalVariables: finalContext,
+	})
 }
 
 // AdminParkActivity is a Temporal activity that notifies the host application whenever a node
