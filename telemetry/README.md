@@ -193,9 +193,11 @@ calls the mux.
 - `MeterProvider()` returns the configured `metric.MeterProvider` (or a no-op
   provider when metrics export is off), so callers can pass it to metric
   adapters without relying on OTel globals.
-- `StartRuntimeMetrics()` registers standard Go runtime metrics (goroutines,
-  heap memory, GC) on `Provider`'s meter provider.
-- `RegisterDBStats(db, poolName)` registers observable metrics for a
+- `p.StartRuntimeMetrics()` (or package-level `StartRuntimeMetrics(mp)`)
+  registers standard Go runtime metrics (goroutines, heap memory, GC) on the
+  meter provider.
+- `p.RegisterDBStats(db, poolName)` (or package-level
+  `RegisterDBStats(mp, db, poolName)`) registers observable metrics for a
   `*sql.DB` pool (`db.client.connection.count`, `db.client.connection.max`,
   `db.client.connection.wait_count`, `db.client.connection.wait_duration`,
   `db.client.connection.closed`) tagged with `db.client.connection.pool.name`.

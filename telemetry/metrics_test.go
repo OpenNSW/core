@@ -60,6 +60,15 @@ func TestRegisterDBStatsRejectsNilDB(t *testing.T) {
 	if _, err := p.RegisterDBStats(nil, "primary"); err == nil {
 		t.Fatal("expected error for nil db")
 	}
+	if _, err := RegisterDBStats(nil, nil, "primary"); err == nil {
+		t.Fatal("expected error for nil db with nil meter provider")
+	}
+}
+
+func TestStartRuntimeMetricsAcceptsNilMeterProvider(t *testing.T) {
+	if err := StartRuntimeMetrics(nil); err != nil {
+		t.Fatalf("StartRuntimeMetrics(nil): %v", err)
+	}
 }
 
 func TestRegisterDBStatsRecordsPoolMetrics(t *testing.T) {
