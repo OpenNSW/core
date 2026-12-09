@@ -101,14 +101,14 @@ func TestPostgresStore_Get(t *testing.T) {
 			st, mock := setupPostgresStore(t)
 			created := now.Add(-time.Hour)
 			mock.ExpectQuery(tt.query).WithArgs("key").WillReturnRows(sqlmock.NewRows(companyColumns).
-				AddRow("adam", "ADAM PVT LTD", "adam-ou", "{cha,forwarder}", []byte(`{"k":"v"}`), created, now))
+				AddRow("co-1", "Acme", "acme-ou", "{role-a,role-b}", []byte(`{"k":"v"}`), created, now))
 
 			record, err := tt.get(st, "key")
 			if err != nil {
 				t.Fatalf("expected no error, got %v", err)
 			}
-			if record.ID != "adam" || record.Name != "ADAM PVT LTD" || record.OUHandle != "adam-ou" ||
-				!slices.Equal(record.Roles, Roles{"cha", "forwarder"}) || string(record.Data) != `{"k":"v"}` ||
+			if record.ID != "co-1" || record.Name != "Acme" || record.OUHandle != "acme-ou" ||
+				!slices.Equal(record.Roles, Roles{"role-a", "role-b"}) || string(record.Data) != `{"k":"v"}` ||
 				!record.CreatedAt.Equal(created) || !record.UpdatedAt.Equal(now) {
 				t.Fatalf("unexpected record: %#v", record)
 			}
@@ -135,10 +135,10 @@ func TestPostgresStore_Get(t *testing.T) {
 
 func TestPostgresStore_Get_NullTimestampsAndRolesReadAsZero(t *testing.T) {
 	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(selectByIDSQL).WithArgs("adam").WillReturnRows(sqlmock.NewRows(companyColumns).
-		AddRow("adam", "ADAM PVT LTD", "adam", nil, []byte(`{}`), nil, nil))
+	mock.ExpectQuery(selectByIDSQL).WithArgs("co-1").WillReturnRows(sqlmock.NewRows(companyColumns).
+		AddRow("co-1", "Acme", "acme", nil, []byte(`{}`), nil, nil))
 
-	record, err := st.Get(context.Background(), "adam")
+	record, err := st.Get(context.Background(), "co-1")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -150,10 +150,10 @@ func TestPostgresStore_Get_NullTimestampsAndRolesReadAsZero(t *testing.T) {
 
 func TestPostgresStore_Get_ScanError(t *testing.T) {
 	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(selectByIDSQL).WithArgs("adam").WillReturnRows(sqlmock.NewRows(companyColumns).
-		AddRow("adam", "ADAM PVT LTD", "adam", "{}", []byte(`{}`), "not a time", now))
+	mock.ExpectQuery(selectByIDSQL).WithArgs("co-1").WillReturnRows(sqlmock.NewRows(companyColumns).
+		AddRow("co-1", "Acme", "acme", "{}", []byte(`{}`), "not a time", now))
 
-	_, err := st.Get(context.Background(), "adam")
+	_, err := st.Get(context.Background(), "co-1")
 	if err == nil || errors.Is(err, ErrCompanyNotFound) || !strings.Contains(err.Error(), "database query failed") {
 		t.Fatalf("expected a wrapped scan error, got %v", err)
 	}
@@ -170,11 +170,11 @@ func TestPostgresStore_List_Filters(t *testing.T) {
 		args  []any
 	}{
 		{name: "none", where: "", args: nil},
-		{name: "role", query: listQuery{Role: "cha"}, where: ` WHERE roles @> ARRAY[$1]::text[]`, args: []any{"cha"}},
-		{name: "name", query: listQuery{Name: "adam"}, where: ` WHERE name ILIKE $1`, args: []any{"%adam%"}},
+		{name: "role", query: listQuery{Role: "role-a"}, where: ` WHERE roles @> ARRAY[$1]::text[]`, args: []any{"role-a"}},
+		{name: "name", query: listQuery{Name: "acme"}, where: ` WHERE name ILIKE $1`, args: []any{"%acme%"}},
 		{
-			name: "role and name", query: listQuery{Role: "cha", Name: "adam"},
-			where: ` WHERE roles @> ARRAY[$1]::text[] AND name ILIKE $2`, args: []any{"cha", "%adam%"},
+			name: "role and name", query: listQuery{Role: "role-a", Name: "acme"},
+			where: ` WHERE roles @> ARRAY[$1]::text[] AND name ILIKE $2`, args: []any{"role-a", "%acme%"},
 		},
 	}
 	for _, tt := range tests {
@@ -184,15 +184,15 @@ func TestPostgresStore_List_Filters(t *testing.T) {
 			mock.ExpectQuery(listSQL(tt.where, len(tt.args)+1)).
 				WithArgs(values(append(slices.Clone(tt.args), 0, 50))...).
 				WillReturnRows(sqlmock.NewRows(summaryColumns).
-					AddRow("adam", "ADAM PVT LTD", "{cha}").
-					AddRow("bob", "BOB PVT LTD", "{cha,forwarder}"))
+					AddRow("co-1", "Acme", "{role-a}").
+					AddRow("co-2", "Beta", "{role-a,role-b}"))
 
 			items, total, err := st.List(context.Background(), tt.query)
 			if err != nil {
 				t.Fatalf("expected no error, got %v", err)
 			}
-			if total != 2 || len(items) != 2 || items[0].ID != "adam" || items[0].Name != "ADAM PVT LTD" ||
-				!slices.Equal(items[1].Roles, Roles{"cha", "forwarder"}) {
+			if total != 2 || len(items) != 2 || items[0].ID != "co-1" || items[0].Name != "Acme" ||
+				!slices.Equal(items[1].Roles, Roles{"role-a", "role-b"}) {
 				t.Fatalf("unexpected page: %d %+v", total, items)
 			}
 			expectMet(t, mock)
@@ -212,15 +212,15 @@ func values(args []any) []driver.Value {
 func TestPostgresStore_List_FullPageCounts(t *testing.T) {
 	st, mock := setupPostgresStore(t)
 	mock.ExpectQuery(listSQL(` WHERE roles @> ARRAY[$1]::text[] AND name ILIKE $2`, 3)).
-		WithArgs("cha", "%pvt%", 0, 2).
+		WithArgs("role-a", "%corp%", 0, 2).
 		WillReturnRows(sqlmock.NewRows(summaryColumns).
-			AddRow("adam", "ADAM PVT LTD", "{cha}").
-			AddRow("bob", "BOB PVT LTD", "{cha}"))
+			AddRow("co-1", "Acme Corp", "{role-a}").
+			AddRow("co-2", "Beta Corp", "{role-a}"))
 	mock.ExpectQuery(countSQL(` WHERE roles @> ARRAY[$1]::text[] AND name ILIKE $2`)).
-		WithArgs("cha", "%pvt%").
+		WithArgs("role-a", "%corp%").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(5))
 
-	items, total, err := st.List(context.Background(), listQuery{Role: "cha", Name: "pvt", Limit: 2})
+	items, total, err := st.List(context.Background(), listQuery{Role: "role-a", Name: "corp", Limit: 2})
 	if err != nil || total != 5 || len(items) != 2 {
 		t.Fatalf("expected 2 items of 5, got %d of %d, %v", len(items), total, err)
 	}
@@ -279,7 +279,7 @@ func TestPostgresStore_List_Errors(t *testing.T) {
 
 func TestPostgresStore_Updates(t *testing.T) {
 	name, handle := "NEW NAME", "new-ou"
-	roles := []string{"cha", "has space"}
+	roles := []string{"role-a", "has space"}
 	tests := []struct {
 		name  string
 		query string
@@ -295,7 +295,7 @@ func TestPostgresStore_Updates(t *testing.T) {
 		{
 			name:  "update every field",
 			query: exactly(`UPDATE company_records SET name = $1, ou_handle = $2, roles = $3, updated_at = now() WHERE id = $4`),
-			args:  []any{name, handle, `{cha,"has space"}`, "co-1"},
+			args:  []any{name, handle, `{role-a,"has space"}`, "co-1"},
 			run: func(s *postgresStore) error {
 				return s.UpdateFields(context.Background(), "co-1", CompanyFieldsUpdate{Name: &name, OUHandle: &handle, Roles: &roles})
 			},
@@ -367,7 +367,7 @@ func TestPostgresStore_UpdateFields_NoFieldsRunsNothing(t *testing.T) {
 // --- Insert and Upsert ---
 
 func newRecord() *Record {
-	return &Record{ID: "co-1", Name: "ACME", OUHandle: "acme", Roles: Roles{"cha"}, Data: []byte(`{"k":"v"}`)}
+	return &Record{ID: "co-1", Name: "ACME", OUHandle: "acme", Roles: Roles{"role-a"}, Data: []byte(`{"k":"v"}`)}
 }
 
 func TestPostgresStore_Writes(t *testing.T) {
@@ -387,7 +387,7 @@ func TestPostgresStore_Writes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			st, mock := setupPostgresStore(t)
 			created := now.Add(-time.Hour)
-			mock.ExpectQuery(tt.query).WithArgs("co-1", "ACME", "acme", "{cha}", `{"k":"v"}`).
+			mock.ExpectQuery(tt.query).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).
 				WillReturnRows(timesRow(created, now))
 
 			record := newRecord()
@@ -412,7 +412,7 @@ func TestPostgresStore_Writes(t *testing.T) {
 		})
 		t.Run(tt.name+" database error", func(t *testing.T) {
 			st, mock := setupPostgresStore(t)
-			mock.ExpectQuery(tt.query).WithArgs("co-1", "ACME", "acme", "{cha}", `{"k":"v"}`).WillReturnError(errDB)
+			mock.ExpectQuery(tt.query).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).WillReturnError(errDB)
 
 			if err := tt.write(st, newRecord()); !errors.Is(err, errDB) {
 				t.Fatalf("expected the wrapped database error, got %v", err)
@@ -424,7 +424,7 @@ func TestPostgresStore_Writes(t *testing.T) {
 
 func TestPostgresStore_Upsert_OUHandleConflict(t *testing.T) {
 	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(upsertSQL).WithArgs("co-1", "ACME", "acme", "{cha}", `{"k":"v"}`).WillReturnError(uniqueViolationErr())
+	mock.ExpectQuery(upsertSQL).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).WillReturnError(uniqueViolationErr())
 
 	if err := st.Upsert(context.Background(), newRecord()); !errors.Is(err, ErrOUHandleConflict) {
 		t.Fatalf("expected ErrOUHandleConflict, got %v", err)
@@ -434,7 +434,7 @@ func TestPostgresStore_Upsert_OUHandleConflict(t *testing.T) {
 
 func TestPostgresStore_Insert_UniqueViolationIsWrapped(t *testing.T) {
 	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(insertSQL).WithArgs("co-1", "ACME", "acme", "{cha}", `{"k":"v"}`).WillReturnError(uniqueViolationErr())
+	mock.ExpectQuery(insertSQL).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).WillReturnError(uniqueViolationErr())
 
 	err := st.Insert(context.Background(), newRecord())
 	var pgErr *pgconn.PgError

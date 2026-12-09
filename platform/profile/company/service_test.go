@@ -160,14 +160,14 @@ func TestService_ListCompanies(t *testing.T) {
 		want   listQuery
 	}{
 		{name: "defaults", want: listQuery{Offset: 0, Limit: 50}},
-		{name: "trims role and name", filter: ListFilter{Role: strPtr(" cha "), Name: strPtr(" adam ")}, want: listQuery{Role: "cha", Name: "adam", Limit: 50}},
+		{name: "trims role and name", filter: ListFilter{Role: strPtr(" role-a "), Name: strPtr(" acme ")}, want: listQuery{Role: "role-a", Name: "acme", Limit: 50}},
 		{name: "blank role and name match all", filter: ListFilter{Role: strPtr("  "), Name: strPtr("   ")}, want: listQuery{Limit: 50}},
 		{name: "page", filter: ListFilter{Offset: intPtr(10), Limit: intPtr(5)}, want: listQuery{Offset: 10, Limit: 5}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := newFakeStore()
-			st.items = []Summary{{ID: "adam"}}
+			st.items = []Summary{{ID: "co-1"}}
 			st.total = 7
 			result, err := newService(st).ListCompanies(context.Background(), tt.filter)
 			if err != nil {
@@ -219,7 +219,7 @@ func TestService_UpdateCompanyFields_Refused(t *testing.T) {
 	}{
 		{name: "blank name", fields: CompanyFieldsUpdate{Name: strPtr("  ")}},
 		{name: "blank OU handle", fields: CompanyFieldsUpdate{OUHandle: strPtr(" ")}},
-		{name: "blank role", fields: CompanyFieldsUpdate{Roles: &[]string{"cha", " "}}, wantErr: ErrBlankRole},
+		{name: "blank role", fields: CompanyFieldsUpdate{Roles: &[]string{"role-a", " "}}, wantErr: ErrBlankRole},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,11 +240,11 @@ func TestService_UpdateCompanyFields(t *testing.T) {
 	if err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{}); err != nil || st.calls != 0 {
 		t.Fatalf("expected no fields to do nothing, got %v after %d calls", err, st.calls)
 	}
-	err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{Name: strPtr("ACME"), Roles: &[]string{" cha", "cha", "forwarder"}})
+	err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{Name: strPtr("ACME"), Roles: &[]string{" role-a", "role-a", "role-b"}})
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if *st.fields.Name != "ACME" || !slices.Equal(*st.fields.Roles, []string{"cha", "forwarder"}) {
+	if *st.fields.Name != "ACME" || !slices.Equal(*st.fields.Roles, []string{"role-a", "role-b"}) {
 		t.Errorf("expected cleaned-up roles, got %+v", *st.fields.Roles)
 	}
 	if err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{Roles: &[]string{}}); err != nil || len(*st.fields.Roles) != 0 {
@@ -299,10 +299,10 @@ func TestService_Writes(t *testing.T) {
 		})
 		t.Run(name+" cleans up roles", func(t *testing.T) {
 			st := newFakeStore()
-			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME", Roles: Roles{"cha ", "forwarder", "cha"}}); err != nil {
+			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME", Roles: Roles{"role-a ", "role-b", "role-a"}}); err != nil {
 				t.Fatalf("expected no error, got %v", err)
 			}
-			if !slices.Equal(st.written.Roles, Roles{"cha", "forwarder"}) {
+			if !slices.Equal(st.written.Roles, Roles{"role-a", "role-b"}) {
 				t.Errorf("expected cleaned-up roles, got %v", st.written.Roles)
 			}
 		})

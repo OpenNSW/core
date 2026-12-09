@@ -47,8 +47,8 @@ func emptyResult() *ListResult {
 func TestHandler_HandleGetCompanies_Success(t *testing.T) { //nolint:gocyclo
 	result := &ListResult{
 		Items: []Summary{
-			{ID: "adam-pvt-ltd", Name: "ADAM PVT LTD", Roles: Roles{"cha"}},
-			{ID: "edward-pvt-ltd", Name: "EDWARD PVT LTD"},
+			{ID: "co-1", Name: "Acme", Roles: Roles{"role-a"}},
+			{ID: "co-2", Name: "Beta"},
 		},
 		Total:  2,
 		Offset: 0,
@@ -57,7 +57,7 @@ func TestHandler_HandleGetCompanies_Success(t *testing.T) { //nolint:gocyclo
 	stub := &stubService{listResult: result}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
@@ -74,10 +74,10 @@ func TestHandler_HandleGetCompanies_Success(t *testing.T) { //nolint:gocyclo
 	if got.Total != 2 || got.Offset != 0 || got.Limit != 50 {
 		t.Fatalf("unexpected envelope: %+v", got)
 	}
-	if len(got.Items) != 2 || got.Items[0].ID != "adam-pvt-ltd" || got.Items[1].ID != "edward-pvt-ltd" {
+	if len(got.Items) != 2 || got.Items[0].ID != "co-1" || got.Items[1].ID != "co-2" {
 		t.Fatalf("unexpected items: %+v", got.Items)
 	}
-	if !slices.Equal(got.Items[0].Roles, Roles{"cha"}) || got.Items[0].Name != "ADAM PVT LTD" {
+	if !slices.Equal(got.Items[0].Roles, Roles{"role-a"}) || got.Items[0].Name != "Acme" {
 		t.Fatalf("unexpected first item: %+v", got.Items[0])
 	}
 	if stub.lastFilter.Role != nil || stub.lastFilter.Name != nil {
@@ -87,7 +87,7 @@ func TestHandler_HandleGetCompanies_Success(t *testing.T) { //nolint:gocyclo
 	// Verify the response shape carries only Summary fields (ouHandle/data/createdAt/updatedAt
 	// dropped). Decode into a generic map to assert key presence.
 	w2 := httptest.NewRecorder()
-	h.HandleGetCompanies(w2, httptest.NewRequest(http.MethodGet, "/api/v1/companies", nil))
+	h.HandleGetCompanies(w2, httptest.NewRequest(http.MethodGet, "/companies", nil))
 	var rawEnv struct {
 		Items []map[string]any `json:"items"`
 	}
@@ -119,15 +119,15 @@ func TestHandler_HandleGetCompanies_RoleFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies?role=cha", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies?role=role-a", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
-	if stub.lastFilter.Role == nil || *stub.lastFilter.Role != "cha" {
-		t.Fatalf("expected Role=cha, got %+v", stub.lastFilter.Role)
+	if stub.lastFilter.Role == nil || *stub.lastFilter.Role != "role-a" {
+		t.Fatalf("expected Role=role-a, got %+v", stub.lastFilter.Role)
 	}
 }
 
@@ -135,7 +135,7 @@ func TestHandler_HandleGetCompanies_EmptyRoleIsNoFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies?role=", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies?role=", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
@@ -151,15 +151,15 @@ func TestHandler_HandleGetCompanies_NameFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies?name=adam", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies?name=acme", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
-	if stub.lastFilter.Name == nil || *stub.lastFilter.Name != "adam" {
-		t.Fatalf("expected Name=adam, got %+v", stub.lastFilter.Name)
+	if stub.lastFilter.Name == nil || *stub.lastFilter.Name != "acme" {
+		t.Fatalf("expected Name=acme, got %+v", stub.lastFilter.Name)
 	}
 }
 
@@ -167,18 +167,18 @@ func TestHandler_HandleGetCompanies_CombinedFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies?role=cha&name=adam", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies?role=role-a&name=acme", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
-	if stub.lastFilter.Role == nil || *stub.lastFilter.Role != "cha" {
-		t.Fatalf("expected Role=cha, got %+v", stub.lastFilter.Role)
+	if stub.lastFilter.Role == nil || *stub.lastFilter.Role != "role-a" {
+		t.Fatalf("expected Role=role-a, got %+v", stub.lastFilter.Role)
 	}
-	if stub.lastFilter.Name == nil || *stub.lastFilter.Name != "adam" {
-		t.Fatalf("expected Name=adam, got %+v", stub.lastFilter.Name)
+	if stub.lastFilter.Name == nil || *stub.lastFilter.Name != "acme" {
+		t.Fatalf("expected Name=acme, got %+v", stub.lastFilter.Name)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestHandler_HandleGetCompanies_PaginationParams(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies?offset=10&limit=25", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies?offset=10&limit=25", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
@@ -206,7 +206,7 @@ func TestHandler_HandleGetCompanies_InvalidPagination(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
 	h := NewHandler(stub)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies?limit=notanint", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies?limit=notanint", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
@@ -218,7 +218,7 @@ func TestHandler_HandleGetCompanies_InvalidPagination(t *testing.T) {
 func TestHandler_HandleGetCompanies_ServiceError(t *testing.T) {
 	h := NewHandler(&stubService{listErr: errors.New("database down")})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetCompanies(w, req)
 
@@ -235,6 +235,6 @@ func (e *errorWriter) WriteHeader(int)           {}
 
 func TestHandler_HandleGetCompanies_EncodeError(t *testing.T) {
 	h := NewHandler(&stubService{listResult: &ListResult{Items: []Summary{{ID: "c-1"}}}})
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/companies", nil)
+	req := httptest.NewRequest(http.MethodGet, "/companies", nil)
 	h.HandleGetCompanies(&errorWriter{header: http.Header{}}, req)
 }

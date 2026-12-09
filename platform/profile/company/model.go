@@ -84,5 +84,5 @@ type Summary struct {
 	Roles Roles  `json:"roles"`
 }
 
-// ListResult is the pagination envelope returned by GET /api/v1/companies.
+// ListResult is the pagination envelope returned by GET /companies.
 type ListResult = pagination.Page[Summary]

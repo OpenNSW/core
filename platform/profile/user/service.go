@@ -107,7 +107,7 @@ func (s *service) GetOrCreateUser(ctx context.Context, idpUserID, email, phone, 
 		return "", fmt.Errorf("user record insert skipped but existing record not found")
 	}
 
-	slog.Debug("user record created", "id", record.ID, "email", email)
+	slog.Debug("user record created", "id", record.ID)
 	return record.ID, nil
 }
 

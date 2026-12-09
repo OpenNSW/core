@@ -133,7 +133,7 @@ func TestService_GetOrCreateUser_CreatesWithUUIDAndEmptyData(t *testing.T) {
 	st := newFakeStore()
 	svc := newService(st)
 
-	id, err := svc.GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "+94", "OU-1", "ou-1")
+	id, err := svc.GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "+15550100", "OU-1", "ou-1")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -143,7 +143,7 @@ func TestService_GetOrCreateUser_CreatesWithUUIDAndEmptyData(t *testing.T) {
 	if len(st.inserted) != 1 {
 		t.Fatalf("expected one insert, got %d", len(st.inserted))
 	}
-	want := Record{ID: id, IDPUserID: "idp-1", Email: "a@example.com", PhoneNumber: "+94", OUID: "OU-1", OUHandle: "ou-1"}
+	want := Record{ID: id, IDPUserID: "idp-1", Email: "a@example.com", PhoneNumber: "+15550100", OUID: "OU-1", OUHandle: "ou-1"}
 	got := *st.inserted[0]
 	if string(got.Data) != `{}` {
 		t.Errorf("expected data {}, got %s", got.Data)

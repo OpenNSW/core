@@ -49,7 +49,7 @@ type Service interface {
 
 	// UpsertCompany creates the company record if its ID does not exist, or replaces Name,
 	// OUHandle, Roles, Data, and UpdatedAt if it does, in one atomic step that concurrent
-	// callers can run safely, e.g. declarative bulk loading via `otc company apply`. Returns
+	// callers can run safely, e.g. declarative bulk loading. Returns
 	// ErrOUHandleConflict if OUHandle collides with a different company's existing OUHandle.
 	// record's CreatedAt and UpdatedAt are set from the record stored.
 	UpsertCompany(ctx context.Context, record *Record) error

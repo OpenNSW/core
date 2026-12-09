@@ -21,7 +21,7 @@ func NewHandler(svc Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// HandleGetCompanies handles GET /api/v1/companies.
+// HandleGetCompanies handles GET /companies.
 // Optional query params: role (a role the company holds), name (substring, case-insensitive),
 // offset, limit.
 func (h *Handler) HandleGetCompanies(w http.ResponseWriter, r *http.Request) {

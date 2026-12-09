@@ -17,29 +17,29 @@ func TestRoles_MarshalJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"id":"co-1","name":"ACME","roles":[]}`, string(b))
 
-	b, err = json.Marshal(Summary{ID: "co-1", Name: "ACME", Roles: Roles{"cha"}})
+	b, err = json.Marshal(Summary{ID: "co-1", Name: "ACME", Roles: Roles{"role-a"}})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"id":"co-1","name":"ACME","roles":["cha"]}`, string(b))
+	assert.JSONEq(t, `{"id":"co-1","name":"ACME","roles":["role-a"]}`, string(b))
 }
 
 func TestRecord_HasRole(t *testing.T) {
-	r := &Record{Roles: Roles{"forwarder", "cha"}}
-	assert.True(t, r.HasRole("cha"))
-	assert.False(t, r.HasRole("CHA"))
-	assert.False(t, (&Record{}).HasRole("cha"))
+	r := &Record{Roles: Roles{"role-b", "role-a"}}
+	assert.True(t, r.HasRole("role-a"))
+	assert.False(t, r.HasRole("ROLE-A"))
+	assert.False(t, (&Record{}).HasRole("role-a"))
 }
 
 func TestNormalizeRoles(t *testing.T) {
-	got, err := normalizeRoles([]string{" cha", "forwarder ", "cha"})
+	got, err := normalizeRoles([]string{" role-a", "role-b ", "role-a"})
 	require.NoError(t, err)
-	assert.Equal(t, Roles{"cha", "forwarder"}, got)
+	assert.Equal(t, Roles{"role-a", "role-b"}, got)
 
 	got, err = normalizeRoles(nil)
 	require.NoError(t, err)
 	assert.Equal(t, Roles{}, got)
 
 	for _, blank := range []string{"", "  "} {
-		_, err = normalizeRoles([]string{"cha", blank})
+		_, err = normalizeRoles([]string{"role-a", blank})
 		assert.True(t, errors.Is(err, ErrBlankRole), "role %q: %v", blank, err)
 	}
 }
