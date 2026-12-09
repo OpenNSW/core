@@ -491,14 +491,14 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 	// If the branch connects directly to the join, synthetic START connects directly to synthetic END.
 	entryTargetID := startNodeID
 	if entryTargetID == stopNodeID {
-		entryTargetID = "_batch_end"
+		entryTargetID = InlineSubgraphEndNodeID
 	}
 
 	subNodes := []Node{
-		{ID: "_batch_start", Type: NodeTypeStart},
+		{ID: InlineSubgraphStartNodeID, Type: NodeTypeStart},
 	}
 	subEdges := []Edge{
-		{ID: "_batch_e_start", SourceID: "_batch_start", TargetID: entryTargetID},
+		{ID: "_batch_e_start", SourceID: InlineSubgraphStartNodeID, TargetID: entryTargetID},
 	}
 
 	for _, node := range def.Nodes {
@@ -507,7 +507,7 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		}
 	}
 
-	endNode := Node{ID: "_batch_end", Type: NodeTypeEnd}
+	endNode := Node{ID: InlineSubgraphEndNodeID, Type: NodeTypeEnd}
 	subNodes = append(subNodes, endNode)
 
 	for _, edge := range def.Edges {
@@ -519,7 +519,7 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 			subEdges = append(subEdges, Edge{
 				ID:        edge.ID + "_to_end",
 				SourceID:  edge.SourceID,
-				TargetID:  "_batch_end",
+				TargetID:  InlineSubgraphEndNodeID,
 				Condition: edge.Condition,
 			})
 		} else if reachable[edge.TargetID] {

@@ -315,6 +315,13 @@ type ParallelJoinConfig struct {
 // for batch gateway nesting (e.g. "root/gw_type/lab/gw_result/fail").
 const VarScopePath = "_scope_path"
 
+// Synthetic node IDs inserted by extractSubGraph to wrap inline sub-graphs
+// executed by BATCH_SPLIT and PARALLEL_SPLIT gateways.
+const (
+	InlineSubgraphStartNodeID = "_batch_start"
+	InlineSubgraphEndNodeID   = "_batch_end"
+)
+
 // Default values for BatchGatewayConfig / BatchJoinConfig fields.
 const (
 	DefaultItemsVariable = "_items"
