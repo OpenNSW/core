@@ -53,7 +53,7 @@ func (g *graphInterpreter) handleParallelSplitGateway(ctx workflow.Context, node
 		}
 	}
 	if len(matchedEdgeIDs) == 0 {
-		g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+		g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 		return g.skipToJoinOutEdge(ctx, joinNodeID)
 	}
 	// Deterministic branch order: both spawn order (replay-safety) and merge order (so a
@@ -108,7 +108,7 @@ func (g *graphInterpreter) handleParallelSplitGateway(ctx workflow.Context, node
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("PARALLEL_SPLIT %s ran %d branch(es) and merged results", node.ID, len(branches)))
 
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 	return g.skipToJoinOutEdge(ctx, joinNodeID)
 }
 
@@ -120,7 +120,7 @@ func (g *graphInterpreter) handleParallelJoinGateway(ctx workflow.Context, nodeI
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("PARALLEL_JOIN node %s: parallel_join.gateway_node_id is required", node.ID))
 	}
 
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("PARALLEL_JOIN %s completed (paired with %s)", node.ID, node.ParallelJoin.GatewayNodeID))

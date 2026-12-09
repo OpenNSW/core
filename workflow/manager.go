@@ -243,10 +243,6 @@ type WorkflowCompletion struct {
 	// other node's Seq in this workflow. A host that orders its writes by Seq uses it to write the
 	// completion so a late write from any earlier step matches nothing.
 	Seq int64
-	// DefinitionID is the workflow definition ID (WorkflowDefinition.ID).
-	DefinitionID string
-	// EndNodeID is the specific END node ID (Node.ID) that execution reached.
-	EndNodeID string
 	// FinalVariables is the workflow's accumulated variables.
 	FinalVariables map[string]any
 }

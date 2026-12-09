@@ -52,8 +52,8 @@ func runRecordingSteps(t *testing.T, defJSON string, result func(template string
 			return result(template, len(seen)), nil
 		}))
 	var completion WorkflowCompletion
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(func(_ context.Context, workflowID string, vars map[string]any, seq int64, _ CompletionRef) error {
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, workflowID string, vars map[string]any, seq int64) error {
 			completion = WorkflowCompletion{WorkflowID: workflowID, Seq: seq, FinalVariables: vars}
 			return nil
 		})

@@ -67,7 +67,7 @@ func (g *graphInterpreter) handleBatchSplitGateway(ctx workflow.Context, nodeInf
 		if err := g.setBatchOutputs(node, nil); err != nil {
 			return err
 		}
-		g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+		g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 		return g.skipToJoinOutEdge(ctx, joinNodeID)
 	}
 
@@ -135,7 +135,7 @@ func (g *graphInterpreter) handleBatchSplitGateway(ctx workflow.Context, nodeInf
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("BATCH_SPLIT %s partitioned %d items into %d partitions", node.ID, len(items), len(partitions)))
 
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 	return g.skipToJoinOutEdge(ctx, joinNodeID)
 }
 
@@ -332,7 +332,7 @@ func (g *graphInterpreter) handleBatchJoinGateway(ctx workflow.Context, nodeInfo
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("BATCH_JOIN node %s: batch_join.gateway_node_id is required", node.ID))
 	}
 
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("BATCH_JOIN %s completed (paired with %s)", node.ID, config.GatewayNodeID))
@@ -347,14 +347,8 @@ func (g *graphInterpreter) handleBatchJoinGateway(ctx workflow.Context, nodeInfo
 // join node, skipping the join node's own handler (since BATCH_SPLIT already did the work).
 func (g *graphInterpreter) skipToJoinOutEdge(ctx workflow.Context, joinNodeID string) error {
 	// Mark the join node as completed.
-	joinInfo := g.instance.NodeInfo[joinNodeID]
-	if joinInfo != nil {
-		if joinNode := g.nodes[joinNodeID]; joinNode != nil {
-			g.markNodeCompleted(ctx, joinInfo, joinNode, OutcomeCompleted)
-		} else {
-			joinInfo.Status = NodeStatusCompleted
-			joinInfo.UpdatedAt = workflow.Now(ctx)
-		}
+	if joinInfo := g.instance.NodeInfo[joinNodeID]; joinInfo != nil {
+		g.markNodeCompleted(ctx, joinInfo, OutcomeCompleted)
 	}
 
 	joinOutEdges := g.outEdges[joinNodeID]
