@@ -177,7 +177,7 @@ func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *tes
 		Kind:          workflow.EventNodeCompleted,
 		ExecutionKind: workflow.ExecutionKindInlineSubgraph,
 		DefinitionID:  "inspection_flow",
-		NodeID:        "_batch_start",
+		NodeID:        workflow.InlineSubgraphStartNodeID,
 		NodeType:      workflow.NodeTypeStart,
 		Outcome:       workflow.OutcomeCompleted,
 	})
@@ -195,7 +195,7 @@ func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *tes
 		Kind:          workflow.EventNodeCompleted,
 		ExecutionKind: workflow.ExecutionKindInlineSubgraph,
 		DefinitionID:  "inspection_flow",
-		NodeID:        "_batch_end",
+		NodeID:        workflow.InlineSubgraphEndNodeID,
 		NodeType:      workflow.NodeTypeEnd,
 		Outcome:       workflow.OutcomeCompleted,
 	})
@@ -203,7 +203,7 @@ func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *tes
 		Kind:          workflow.EventWorkflowCompleted,
 		ExecutionKind: workflow.ExecutionKindInlineSubgraph,
 		DefinitionID:  "inspection_flow",
-		NodeID:        "_batch_end",
+		NodeID:        workflow.InlineSubgraphEndNodeID,
 		Outcome:       workflow.OutcomeCompleted,
 	})
 

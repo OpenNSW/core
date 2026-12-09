@@ -177,5 +177,5 @@ func isSyntheticInlineNode(ev workflow.LifecycleEvent) bool {
 	if ev.ExecutionKind != workflow.ExecutionKindInlineSubgraph {
 		return false
 	}
-	return ev.NodeID == "_batch_start" || ev.NodeID == "_batch_end"
+	return ev.NodeID == workflow.InlineSubgraphStartNodeID || ev.NodeID == workflow.InlineSubgraphEndNodeID
 }
