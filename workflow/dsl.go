@@ -320,6 +320,10 @@ const VarScopePath = "_scope_path"
 const (
 	InlineSubgraphStartNodeID = "_batch_start"
 	InlineSubgraphEndNodeID   = "_batch_end"
+
+	inlineSubgraphIDSep         = "_batch_"
+	inlineSubgraphStartEdgeID   = "_batch_e_start"
+	inlineSubgraphEndEdgeSuffix = "_to_end"
 )
 
 // Default values for BatchGatewayConfig / BatchJoinConfig fields.
