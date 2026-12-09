@@ -203,7 +203,7 @@ func (g *graphInterpreter) initExecutionIdentity(ctx workflow.Context) {
 	}
 	if start := g.findStartNode(); start != nil && start.ID == InlineSubgraphStartNodeID {
 		g.executionKind = ExecutionKindInlineSubgraph
-		if root, _, ok := strings.Cut(g.def.ID, "_batch_"); ok && root != "" {
+		if root, _, ok := strings.Cut(g.def.ID, inlineSubgraphIDSep); ok && root != "" {
 			g.rootDefID = root
 		} else {
 			g.rootDefID = g.def.ID

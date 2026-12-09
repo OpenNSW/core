@@ -498,7 +498,7 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		{ID: InlineSubgraphStartNodeID, Type: NodeTypeStart},
 	}
 	subEdges := []Edge{
-		{ID: "_batch_e_start", SourceID: InlineSubgraphStartNodeID, TargetID: entryTargetID},
+		{ID: inlineSubgraphStartEdgeID, SourceID: InlineSubgraphStartNodeID, TargetID: entryTargetID},
 	}
 
 	for _, node := range def.Nodes {
@@ -517,7 +517,7 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		if edge.TargetID == stopNodeID {
 			// Redirect to synthetic END.
 			subEdges = append(subEdges, Edge{
-				ID:        edge.ID + "_to_end",
+				ID:        edge.ID + inlineSubgraphEndEdgeSuffix,
 				SourceID:  edge.SourceID,
 				TargetID:  InlineSubgraphEndNodeID,
 				Condition: edge.Condition,
@@ -533,7 +533,7 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 	}
 
 	return WorkflowDefinition{
-		ID:                   def.ID + "_batch_" + startNodeID,
+		ID:                   def.ID + inlineSubgraphIDSep + startNodeID,
 		Name:                 def.Name + " (batch sub-graph)",
 		Nodes:                subNodes,
 		Edges:                subEdges,
