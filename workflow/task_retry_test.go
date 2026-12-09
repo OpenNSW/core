@@ -53,7 +53,7 @@ func newSingleTaskEnv(t *testing.T, execute func(attempt int) (map[string]any, e
 			attempts++
 			return execute(attempts)
 		}))
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 	return env, def, &attempts
 }
 
@@ -116,8 +116,8 @@ func TestCompletionHookParksWhenRetriesRunOut(t *testing.T) {
 	env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
 	env.RegisterActivityWithOptions(acts.AdminParkActivity, activity.RegisterOptions{Name: "AdminParkActivity"})
 	attempts := 0
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(func(context.Context, string, map[string]any, int64, CompletionRef) error {
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(func(context.Context, string, map[string]any, int64) error {
 			attempts++
 			return errors.New("database unavailable")
 		})

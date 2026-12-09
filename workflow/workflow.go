@@ -232,7 +232,7 @@ func (g *graphInterpreter) emit(ctx workflow.Context, ev LifecycleEvent) {
 	g.observer(ev)
 }
 
-func (g *graphInterpreter) markNodeCompleted(ctx workflow.Context, nodeInfo *NodeInfo, node *Node, outcome string) time.Time {
+func (g *graphInterpreter) markNodeCompleted(ctx workflow.Context, nodeInfo *NodeInfo, outcome string) time.Time {
 	now := workflow.Now(ctx)
 	nodeInfo.Status = NodeStatusCompleted
 	nodeInfo.UpdatedAt = now
@@ -242,10 +242,10 @@ func (g *graphInterpreter) markNodeCompleted(ctx workflow.Context, nodeInfo *Nod
 	}
 	g.emit(ctx, LifecycleEvent{
 		Kind:           EventNodeCompleted,
-		NodeID:         node.ID,
-		NodeType:       node.Type,
-		GatewayType:    node.GatewayType,
-		TaskTemplateID: node.TaskTemplateID,
+		NodeID:         nodeInfo.ID,
+		NodeType:       nodeInfo.Type,
+		GatewayType:    nodeInfo.GatewayType,
+		TaskTemplateID: nodeInfo.TaskTemplateID,
 		Outcome:        outcome,
 		Duration:       dur,
 		ActivationID:   nodeInfo.ActivationID,
@@ -288,7 +288,7 @@ func (g *graphInterpreter) transitionTo(ctx workflow.Context, edge Edge) error {
 func (g *graphInterpreter) dispatchNodeHandler(ctx workflow.Context, nodeInfo *NodeInfo, node *Node, outEdges []Edge) error {
 	switch node.Type {
 	case NodeTypeStart:
-		return g.handleStartNode(ctx, nodeInfo, node, outEdges)
+		return g.handleStartNode(ctx, nodeInfo, outEdges)
 	case NodeTypeTask:
 		return g.handleTaskNode(ctx, nodeInfo, node, outEdges)
 	case NodeTypeGateway:
@@ -300,7 +300,7 @@ func (g *graphInterpreter) dispatchNodeHandler(ctx workflow.Context, nodeInfo *N
 	case NodeTypeSignaling:
 		return g.handleSignalingNode(ctx, nodeInfo, node, outEdges)
 	case NodeTypeEnd:
-		return g.handleEndNode(ctx, nodeInfo, node)
+		return g.handleEndNode(ctx, nodeInfo)
 	default:
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("unknown node type: %v", node.Type))
 	}
@@ -338,11 +338,11 @@ func (g *graphInterpreter) executeNode(ctx workflow.Context, nodeID string) erro
 }
 
 // handleStartNode transitions to the single outgoing edge and marks itself Completed.
-func (g *graphInterpreter) handleStartNode(ctx workflow.Context, nodeInfo *NodeInfo, node *Node, outEdges []Edge) error {
+func (g *graphInterpreter) handleStartNode(ctx workflow.Context, nodeInfo *NodeInfo, outEdges []Edge) error {
 	if len(outEdges) == 0 {
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("START node has no outgoing edges"))
 	}
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 	return g.transitionTo(ctx, outEdges[0])
 }
 
@@ -396,7 +396,7 @@ func (g *graphInterpreter) handleTimerNode(ctx workflow.Context, nodeInfo *NodeI
 		return err
 	}
 
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 	return g.transitionTo(ctx, outEdges[0])
 }
 
@@ -421,7 +421,7 @@ func asInt(v any) int {
 }
 
 // handleEndNode fires WorkflowCompletedActivity (top-level workflows only) and marks itself Completed.
-func (g *graphInterpreter) handleEndNode(ctx workflow.Context, nodeInfo *NodeInfo, node *Node) error {
+func (g *graphInterpreter) handleEndNode(ctx workflow.Context, nodeInfo *NodeInfo) error {
 	// The completion hook fires only for the top-level workflow. A child workflow spawned by a
 	// SPLIT_TASK node (any execution started with a Temporal parent) must not fire it: the hook is
 	// documented as running when "the overall workflow" completes, it would be invoked with the
@@ -433,13 +433,12 @@ func (g *graphInterpreter) handleEndNode(ctx workflow.Context, nodeInfo *NodeInf
 	if workflow.GetInfo(ctx).ParentWorkflowExecution == nil {
 		// nodeInfo.Seq was minted by the caller (mintActivation) for this run of the END node, so the
 		// host can order its completion write after every other node's writes.
-		ref := CompletionRef{DefinitionID: g.rootDefID, EndNodeID: nodeInfo.ID}
-		err := workflow.ExecuteActivity(ctx, "WorkflowCompletedActivity", g.instance.ID, g.instance.WorkflowVariables, nodeInfo.Seq, ref).Get(ctx, nil)
+		err := workflow.ExecuteActivity(ctx, "WorkflowCompletedActivity", g.instance.ID, g.instance.WorkflowVariables, nodeInfo.Seq).Get(ctx, nil)
 		if err != nil {
 			return withCategory(ParkCategoryTaskFailure, fmt.Errorf("unable to complete workflow: %w", err))
 		}
 	}
-	now := g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	now := g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 	g.emit(ctx, LifecycleEvent{
 		Kind:         EventWorkflowCompleted,
 		NodeID:       nodeInfo.ID,
@@ -685,7 +684,7 @@ func (g *graphInterpreter) handleTaskNode(ctx workflow.Context, nodeInfo *NodeIn
 	}
 	nodeInfo.CachedTaskResult = nil
 
-	g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 
 	if len(outEdges) > 0 {
 		return g.transitionTo(ctx, outEdges[0])
@@ -704,7 +703,7 @@ func (g *graphInterpreter) handleGatewayNode(ctx workflow.Context, nodeInfo *Nod
 				return withCategory(ParkCategoryGatewayCondition, err)
 			}
 			if match {
-				g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+				g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 				return g.transitionTo(ctx, e)
 			}
 		}
@@ -731,7 +730,7 @@ func (g *graphInterpreter) handleGatewayNode(ctx workflow.Context, nodeInfo *Nod
 		if len(outEdges) != 1 {
 			return withCategory(ParkCategoryDefinitionError, fmt.Errorf("exclusive join %s must have exactly one outgoing edge, got %d — invalid workflow definition", node.ID, len(outEdges)))
 		}
-		g.markNodeCompleted(ctx, nodeInfo, node, OutcomeCompleted)
+		g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 		return g.transitionTo(ctx, outEdges[0])
 
 	case GatewayTypeBatchSplit:

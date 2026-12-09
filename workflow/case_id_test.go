@@ -27,7 +27,7 @@ func runStartEnd(t *testing.T, vars map[string]any) map[string]any {
 	require.NoError(t, json.Unmarshal([]byte(startEndWorkflowJSON), &def))
 	acts := &Activities{}
 	env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
-	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity("WorkflowCompletedActivity", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	env.ExecuteWorkflow(GraphInterpreterWorkflow, def, vars)
 	require.True(t, env.IsWorkflowCompleted())

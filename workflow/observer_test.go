@@ -59,7 +59,7 @@ func newObservedEnv(t *testing.T, rec *recordedEvents) (*testsuite.WorkflowTestS
 	return &s, env
 }
 
-func TestLifecycleObserver_TopLevelWithMultipleEndNodesAndCompletionRef(t *testing.T) {
+func TestLifecycleObserver_TopLevelWithMultipleEndNodes(t *testing.T) {
 	def := WorkflowDefinition{
 		ID: "customs_import_flow",
 		Nodes: []Node{
@@ -89,13 +89,11 @@ func TestLifecycleObserver_TopLevelWithMultipleEndNodesAndCompletionRef(t *testi
 			rec := &recordedEvents{}
 			_, env := newObservedEnv(t, rec)
 
-			var gotCompletion WorkflowCompletion
 			acts := &Activities{
 				ExecuteTaskActivityHandler: func(_ context.Context, _ TaskPayload) (map[string]any, error) {
 					return map[string]any{"approved": tc.approved}, nil
 				},
-				WorkflowCompletedActivityHandler: func(_ context.Context, c WorkflowCompletion) error {
-					gotCompletion = c
+				WorkflowCompletedActivityHandler: func(context.Context, WorkflowCompletion) error {
 					return nil
 				},
 			}
@@ -108,10 +106,6 @@ func TestLifecycleObserver_TopLevelWithMultipleEndNodesAndCompletionRef(t *testi
 			})
 			require.True(t, env.IsWorkflowCompleted())
 			require.NoError(t, env.GetWorkflowError())
-
-			// WorkflowCompletion carries DefinitionID and exact EndNodeID.
-			require.Equal(t, "customs_import_flow", gotCompletion.DefinitionID)
-			require.Equal(t, tc.wantEndNode, gotCompletion.EndNodeID)
 
 			// Started event
 			started := rec.byKind(EventWorkflowStarted)

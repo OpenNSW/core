@@ -244,7 +244,7 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 				ActivationID:   nodeInfo.ActivationID,
 				Seq:            nodeInfo.Seq,
 			})
-			return g.completeParkedNode(ctx, nodeInfo, node, outEdges, sig.WorkflowVariablesPatch)
+			return g.completeParkedNode(ctx, nodeInfo, outEdges, sig.WorkflowVariablesPatch)
 
 		case AdminActionRetry:
 			g.emit(ctx, LifecycleEvent{
@@ -360,15 +360,15 @@ func applyVariablesPatch(vars, patch map[string]any) {
 
 // completeParkedNode marks a parked node Completed and transitions onward via its first
 // outgoing edge, applying patch to WorkflowVariables first (a nil or empty patch changes nothing).
-func (g *graphInterpreter) completeParkedNode(ctx workflow.Context, nodeInfo *NodeInfo, node *Node, outEdges []Edge, patch map[string]any) error {
+func (g *graphInterpreter) completeParkedNode(ctx workflow.Context, nodeInfo *NodeInfo, outEdges []Edge, patch map[string]any) error {
 	applyVariablesPatch(g.instance.WorkflowVariables, patch)
 	nodeInfo.LastError = ""
 	nodeInfo.ParkCategory = ""
 	nodeInfo.InputMapping = nil
 	nodeInfo.OutputMapping = nil
 	nodeInfo.CachedTaskResult = nil
-	now := g.markNodeCompleted(ctx, nodeInfo, node, OutcomeAdminCompleted)
-	if node.Type == NodeTypeEnd {
+	now := g.markNodeCompleted(ctx, nodeInfo, OutcomeAdminCompleted)
+	if nodeInfo.Type == NodeTypeEnd {
 		g.emit(ctx, LifecycleEvent{
 			Kind:         EventWorkflowCompleted,
 			NodeID:       nodeInfo.ID,
