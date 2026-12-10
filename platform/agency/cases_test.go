@@ -24,6 +24,8 @@ import (
 type fakeCaseRepo struct {
 	cases  map[string]Case
 	owners map[string]Owner // case id -> its owning OU and roles
+	// filters, when set, records each filter ListCases is asked with.
+	filters *[]ListFilter
 }
 
 func (f fakeCaseRepo) owns(o Owner, id string) bool {
@@ -31,7 +33,10 @@ func (f fakeCaseRepo) owns(o Owner, id string) bool {
 	return ok && owner.OUHandle == o.OUHandle && slices.ContainsFunc(o.Roles, func(r string) bool { return slices.Contains(owner.Roles, r) })
 }
 
-func (f fakeCaseRepo) ListCases(_ context.Context, o Owner, _, _ int) ([]Case, int64, error) {
+func (f fakeCaseRepo) ListCases(_ context.Context, o Owner, filter ListFilter, _, _ int) ([]Case, int64, error) {
+	if f.filters != nil {
+		*f.filters = append(*f.filters, filter)
+	}
 	out := []Case{}
 	for id, c := range f.cases {
 		if f.owns(o, id) {
@@ -283,5 +288,63 @@ func TestCaseHandlerListsAttributes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("attributes by case = %v, want %v", got, want)
+	}
+}
+
+// The list passes q and state on to the repository; an empty value is no filter, and
+// paging parameters are still read alongside them.
+func TestCaseHandlerListFilters(t *testing.T) {
+	for target, want := range map[string]ListFilter{
+		"/api/v1/cases":                {},
+		"/api/v1/cases?q=&state=":      {},
+		"/api/v1/cases?q=Tea":          {Query: "Tea"},
+		"/api/v1/cases?state=FINISHED": {State: "FINISHED"},
+		"/api/v1/cases?q=50%25_off&state=IN_PROGRESS&offset=50&limit=10": {Query: "50%_off", State: "IN_PROGRESS"},
+	} {
+		var filters []ListFilter
+		h := NewCaseHandler(fakeCaseRepo{filters: &filters}, fakeTasks{}, newSet(t, nil, nil), map[string]string{"officer": "Officer"})
+
+		rec := httptest.NewRecorder()
+		h.HandleListCases(rec, requestBy(officer("Officer"), target, ""))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, body %s", target, rec.Code, rec.Body)
+			continue
+		}
+		if !reflect.DeepEqual(filters, []ListFilter{want}) {
+			t.Errorf("%s: filters = %+v, want %+v", target, filters, want)
+		}
+	}
+}
+
+// A parameter the list doesn't read, one given twice, or an unknown state is refused
+// before the repository is asked, rather than listing cases unfiltered.
+func TestCaseHandlerRefusesABadListQuery(t *testing.T) {
+	for _, target := range []string{
+		"/api/v1/cases?flow=EXPORT",
+		"/api/v1/cases?Q=tea",
+		"/api/v1/cases?q=tea&q=coffee",
+		"/api/v1/cases?state=DONE",
+		"/api/v1/cases?state=in_progress",
+		"/api/v1/cases?offset=-1",
+	} {
+		var filters []ListFilter
+		h := NewCaseHandler(fakeCaseRepo{filters: &filters}, fakeTasks{}, newSet(t, nil, nil), map[string]string{"officer": "Officer"})
+
+		rec := httptest.NewRecorder()
+		h.HandleListCases(rec, requestBy(officer("Officer"), target, ""))
+		if rec.Code != http.StatusBadRequest || len(filters) != 0 {
+			t.Errorf("%s: status = %d, repository asked %d times, want 400 and none", target, rec.Code, len(filters))
+		}
+	}
+}
+
+// Who may list is checked before the query: a caller without a catalog role is refused
+// as such, whatever the query says.
+func TestCaseHandlerChecksTheRoleBeforeTheQuery(t *testing.T) {
+	h := NewCaseHandler(fakeCaseRepo{}, fakeTasks{}, newSet(t, nil, nil), map[string]string{"officer": "Officer"})
+	rec := httptest.NewRecorder()
+	h.HandleListCases(rec, requestBy(officer("Applicant"), "/api/v1/cases?flow=EXPORT", ""))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
 	}
 }

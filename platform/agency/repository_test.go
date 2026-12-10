@@ -55,7 +55,7 @@ func TestListCasesIsTheOwners(t *testing.T) {
 			AddRow("C2", name, "IN_PROGRESS", created, created, []byte(`{"traderCompany":{"name":"Tea Co"}}`)).
 			AddRow("C1", nil, "FINISHED", created, created, []byte(`{}`)))
 
-	cases, total, err := repo.ListCases(context.Background(), officers, 0, 20)
+	cases, total, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20)
 	if err != nil || total != 2 || len(cases) != 2 {
 		t.Fatalf("cases = %+v, total = %d, err = %v", cases, total, err)
 	}
@@ -87,7 +87,7 @@ func TestListCasesInAnyRole(t *testing.T) {
 		WithArgs("agency-a", "officer", "reviewer", 40, 20).
 		WillReturnRows(sqlmock.NewRows(rowColumns))
 
-	cases, total, err := repo.ListCases(context.Background(), owner, 40, 20)
+	cases, total, err := repo.ListCases(context.Background(), owner, ListFilter{}, 40, 20)
 	if err != nil || total != 0 {
 		t.Fatalf("total = %d, err = %v", total, err)
 	}
@@ -105,7 +105,7 @@ func TestListCasesPropagatesFailures(t *testing.T) {
 	t.Run("count", func(t *testing.T) {
 		repo, mock := newMockRepo(t)
 		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnError(boom)
-		if _, _, err := repo.ListCases(context.Background(), officers, 0, 20); !errors.Is(err, boom) {
+		if _, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want the underlying error", err)
 		}
 	})
@@ -113,7 +113,7 @@ func TestListCasesPropagatesFailures(t *testing.T) {
 		repo, mock := newMockRepo(t)
 		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 		mock.ExpectQuery(`SELECT id, name`).WillReturnError(boom)
-		if _, _, err := repo.ListCases(context.Background(), officers, 0, 20); !errors.Is(err, boom) {
+		if _, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want the underlying error", err)
 		}
 	})
@@ -122,7 +122,7 @@ func TestListCasesPropagatesFailures(t *testing.T) {
 		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 		mock.ExpectQuery(`SELECT id, name`).WillReturnRows(sqlmock.NewRows(rowColumns).
 			AddRow("C1", nil, "IN_PROGRESS", time.Now(), time.Now(), []byte(`{}`)).RowError(0, boom))
-		if _, _, err := repo.ListCases(context.Background(), officers, 0, 20); !errors.Is(err, boom) {
+		if _, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want the underlying error", err)
 		}
 	})
@@ -132,7 +132,7 @@ func TestListCasesPropagatesFailures(t *testing.T) {
 func TestCasesOfNoOwner(t *testing.T) {
 	repo, mock := newMockRepo(t)
 	for _, o := range []Owner{{Roles: []string{"officer"}}, {OUHandle: "agency-a"}} {
-		if cases, total, err := repo.ListCases(context.Background(), o, 0, 20); err != nil || total != 0 || cases == nil || len(cases) != 0 {
+		if cases, total, err := repo.ListCases(context.Background(), o, ListFilter{Query: "tea"}, 0, 20); err != nil || total != 0 || cases == nil || len(cases) != 0 {
 			t.Errorf("%+v: cases = %v, total = %d, err = %v", o, cases, total, err)
 		}
 		if _, err := repo.GetCase(context.Background(), o, "C1"); !errors.Is(err, ErrCaseNotFound) {
@@ -220,5 +220,44 @@ func TestScanCaseAttributes(t *testing.T) {
 				t.Fatalf("attributes = %#v, err = %v, want an empty map", c.Attributes, err)
 			}
 		})
+	}
+}
+
+// q and state are ANDed onto the owner's condition in both the count and the page, as
+// placeholders numbered after the owner's. q matches id or name ignoring case, with its
+// LIKE escape character and wildcards escaped.
+func TestListCasesFiltered(t *testing.T) {
+	repo, mock := newMockRepo(t)
+	cond := regexp.QuoteMeta(`party_id = $1 AND case_parties.role IN ($2)
+) AND (LOWER(cases.id) LIKE $3 ESCAPE '\' OR LOWER(cases.name) LIKE $3 ESCAPE '\') AND cases.state = $4`)
+	query := `%50\%\_off\\%`
+	mock.ExpectQuery(`SELECT count\(\*\) FROM cases WHERE EXISTS .*`+cond).
+		WithArgs("agency-a", "officer", query, "FINISHED").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(`SELECT id, name, state, created_at, updated_at, attributes\s+FROM cases\s+WHERE EXISTS .*`+cond+
+		`\s+ORDER BY created_at DESC\s+`+regexp.QuoteMeta(`OFFSET $5 LIMIT $6`)).
+		WithArgs("agency-a", "officer", query, "FINISHED", 0, 20).
+		WillReturnRows(sqlmock.NewRows(rowColumns).AddRow("C1", "50% OFF TEA", "FINISHED", time.Now(), time.Now(), []byte(`{}`)))
+
+	cases, total, err := repo.ListCases(context.Background(), officers, ListFilter{Query: `50%_OFF\`, State: "FINISHED"}, 0, 20)
+	if err != nil || total != 1 || len(cases) != 1 {
+		t.Fatalf("cases = %+v, total = %d, err = %v", cases, total, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEscapeLike(t *testing.T) {
+	for in, want := range map[string]string{
+		"tea":        "tea",
+		"50%":        `50\%`,
+		"a_b":        `a\_b`,
+		`back\slash`: `back\\slash`,
+		`%_\`:        `\%\_\\`,
+	} {
+		if got := escapeLike(in); got != want {
+			t.Errorf("escapeLike(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

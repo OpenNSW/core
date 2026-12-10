@@ -64,10 +64,20 @@ type Owner struct {
 	Roles    []string
 }
 
+// ListFilter narrows a case list. Its zero value lists every case the owner owns.
+type ListFilter struct {
+	// Query, when set, keeps the cases whose id or name contains it, ignoring case. Its
+	// % and _ are matched as themselves, not as LIKE wildcards.
+	Query string
+	// State, when set, keeps the cases in it: caseflow.CaseInProgress or CaseFinished.
+	State string
+}
+
 // CaseRepository reads the cases an owner owns.
 type CaseRepository interface {
-	// ListCases returns one page of the cases owner owns, newest first, and their total.
-	ListCases(ctx context.Context, owner Owner, offset, limit int) ([]Case, int64, error)
+	// ListCases returns one page of the cases owner owns that filter keeps, newest first,
+	// and the total filter keeps.
+	ListCases(ctx context.Context, owner Owner, filter ListFilter, offset, limit int) ([]Case, int64, error)
 	// GetCase returns case id if owner owns it, else ErrCaseNotFound.
 	GetCase(ctx context.Context, owner Owner, id string) (*Case, error)
 }
@@ -99,18 +109,42 @@ func owned(first int, owner Owner) (string, []any) {
 )`, first, strings.Join(roles, ",")), args
 }
 
-func (r *repository) ListCases(ctx context.Context, owner Owner, offset, limit int) ([]Case, int64, error) {
+// filtered returns cond with filter's conditions ANDed on, and args with their values
+// appended, numbering the new placeholders after args. Like owned, its text holds only
+// placeholders, so a query may join it in; every value is bound.
+func filtered(cond string, args []any, filter ListFilter) (string, []any) {
+	if filter.Query != "" {
+		args = append(args, "%"+escapeLike(strings.ToLower(filter.Query))+"%")
+		n := len(args)
+		cond += fmt.Sprintf(` AND (LOWER(cases.id) LIKE $%d ESCAPE '\' OR LOWER(cases.name) LIKE $%d ESCAPE '\')`, n, n)
+	}
+	if filter.State != "" {
+		args = append(args, filter.State)
+		cond += fmt.Sprintf(` AND cases.state = $%d`, len(args))
+	}
+	return cond, args
+}
+
+// likeEscaper escapes LIKE's escape character and wildcards, so they match as themselves.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLike(s string) string {
+	return likeEscaper.Replace(s)
+}
+
+func (r *repository) ListCases(ctx context.Context, owner Owner, filter ListFilter, offset, limit int) ([]Case, int64, error) {
 	if owner.OUHandle == "" || len(owner.Roles) == 0 {
 		return []Case{}, 0, nil
 	}
 	cond, args := owned(1, owner)
+	cond, args = filtered(cond, args, filter)
 	var total int64
-	countQuery := `SELECT count(*) FROM cases WHERE ` + cond // #nosec G202 -- owned's text holds only numbered placeholders; every value is bound.
+	countQuery := `SELECT count(*) FROM cases WHERE ` + cond // #nosec G202 -- owned's and filtered's texts hold only numbered placeholders; every value is bound.
 	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	page := fmt.Sprintf("OFFSET $%d LIMIT $%d", len(args)+1, len(args)+2)
-	// #nosec G202 -- caseColumns is a constant, and owned's and page's texts hold only numbered placeholders; every value is bound.
+	// #nosec G202 -- caseColumns is a constant, and owned's, filtered's and page's texts hold only numbered placeholders; every value is bound.
 	q := `
 		SELECT ` + caseColumns + `
 		FROM cases
