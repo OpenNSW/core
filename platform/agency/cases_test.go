@@ -24,13 +24,20 @@ import (
 type fakeCaseRepo struct {
 	cases  map[string]Case
 	owners map[string]Owner // case id -> its owning OU and roles
+	// parties, when set, adds owners per case, for a case several OUs hold roles on.
+	parties map[string][]Owner
 	// filters, when set, records each filter ListCases is asked with.
 	filters *[]ListFilter
 }
 
 func (f fakeCaseRepo) owns(o Owner, id string) bool {
-	owner, ok := f.owners[id]
-	return ok && owner.OUHandle == o.OUHandle && slices.ContainsFunc(o.Roles, func(r string) bool { return slices.Contains(owner.Roles, r) })
+	holds := func(owner Owner) bool {
+		return owner.OUHandle == o.OUHandle && slices.ContainsFunc(o.Roles, func(r string) bool { return slices.Contains(owner.Roles, r) })
+	}
+	if owner, ok := f.owners[id]; ok && holds(owner) {
+		return true
+	}
+	return slices.ContainsFunc(f.parties[id], holds)
 }
 
 func (f fakeCaseRepo) ListCases(_ context.Context, o Owner, filter ListFilter, _, _ int) ([]Case, int64, error) {
@@ -411,5 +418,60 @@ func TestAttributeFilterKeys(t *testing.T) {
 		WithAttributeFilters("port", "flow"), WithAttributeFilters("flow"))
 	if !slices.Equal(h.attributeFilters, []string{"flow", "port"}) {
 		t.Errorf("attributeFilters = %v, want flow and port once each", h.attributeFilters)
+	}
+}
+
+// In a single window the catalog maps trader and cha, and case_parties records the trader
+// company's OU as trader and the CHA company's OU as cha. A user sees a consignment their
+// OU holds in a role their token carries, and nothing of another company's.
+func TestCaseHandlerTraderAndCHAMode(t *testing.T) {
+	now := time.Now()
+	consignment := func(id string) Case {
+		return Case{ID: id, State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now}
+	}
+	repo := fakeCaseRepo{
+		cases: map[string]Case{"CN-1": consignment("CN-1"), "CN-2": consignment("CN-2"), "CN-3": consignment("CN-3")},
+		parties: map[string][]Owner{
+			"CN-1": {{OUHandle: "adam", Roles: []string{"trader"}}, {OUHandle: "chas", Roles: []string{"cha"}}},
+			"CN-2": {{OUHandle: "xyz", Roles: []string{"trader"}}, {OUHandle: "adam", Roles: []string{"cha"}}},
+			"CN-3": {{OUHandle: "xyz", Roles: []string{"trader"}}},
+		},
+	}
+	h := NewCaseHandler(repo, fakeTasks{}, newSet(t, nil, nil), map[string]string{"trader": "Trader", "cha": "CHA"})
+	user := func(ou string, roles ...string) *authn.Principal {
+		return &authn.Principal{Kind: authn.KindUser, OUHandle: ou, Roles: roles}
+	}
+
+	for name, tc := range map[string]struct {
+		p    *authn.Principal
+		want []string
+	}{
+		"trader":                       {user("adam", "Trader"), []string{"CN-1"}},
+		"trader and CHA":               {user("adam", "Trader", "CHA"), []string{"CN-1", "CN-2"}},
+		"CHA":                          {user("adam", "CHA"), []string{"CN-2"}},
+		"the CHA another trader chose": {user("chas", "CHA"), []string{"CN-1"}},
+		"another company":              {user("other", "Trader", "CHA"), nil},
+	} {
+		rec := httptest.NewRecorder()
+		h.HandleListCases(rec, requestBy(tc.p, "/api/v1/cases", ""))
+		var page pagination.Page[CaseSummary]
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, body %s", name, rec.Code, rec.Body)
+		}
+		var ids []string
+		for _, c := range page.Items {
+			ids = append(ids, c.ID)
+		}
+		slices.Sort(ids)
+		if !slices.Equal(ids, tc.want) {
+			t.Errorf("%s: cases = %v, want %v", name, ids, tc.want)
+		}
+	}
+
+	// A consignment the user's company holds only as CHA is not theirs as a trader.
+	rec := httptest.NewRecorder()
+	h.HandleGetCase(rec, requestBy(user("adam", "Trader"), "/api/v1/cases/CN-2", "CN-2"))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("detail of CN-2 as adam's trader: status = %d, want 404", rec.Code)
 	}
 }
