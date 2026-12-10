@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Lanka Software Foundation
+
 package profile
 
 import (
@@ -10,8 +13,8 @@ import (
 	"github.com/OpenNSW/core/httputil"
 
 	"github.com/OpenNSW/core/platform/authn"
-	"github.com/OpenNSW/nsw-srilanka/internal/profile/company"
-	"github.com/OpenNSW/nsw-srilanka/internal/profile/user"
+	"github.com/OpenNSW/core/platform/profile/company"
+	"github.com/OpenNSW/core/platform/profile/user"
 )
 
 const errUnauthorized = "unauthorized"
