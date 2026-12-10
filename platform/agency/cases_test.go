@@ -348,3 +348,68 @@ func TestCaseHandlerChecksTheRoleBeforeTheQuery(t *testing.T) {
 		t.Fatalf("status = %d, want 403", rec.Code)
 	}
 }
+
+// A key named by WithAttributeFilters is a query parameter whose value the list keeps
+// cases with; an empty value is no filter, and a key not named is still refused.
+func TestCaseHandlerAttributeFilters(t *testing.T) {
+	for target, want := range map[string]ListFilter{
+		"/api/v1/cases?flow=EXPORT":             {Attributes: map[string]string{"flow": "EXPORT"}},
+		"/api/v1/cases?flow=&port=CMB":          {Attributes: map[string]string{"port": "CMB"}},
+		"/api/v1/cases?flow=EXPORT&q=tea":       {Query: "tea", Attributes: map[string]string{"flow": "EXPORT"}},
+		"/api/v1/cases?flow=":                   {},
+		"/api/v1/cases?state=FINISHED&port=CMB": {State: "FINISHED", Attributes: map[string]string{"port": "CMB"}},
+	} {
+		var filters []ListFilter
+		h := NewCaseHandler(fakeCaseRepo{filters: &filters}, fakeTasks{}, newSet(t, nil, nil),
+			map[string]string{"officer": "Officer"}, WithAttributeFilters("flow", "port"))
+
+		rec := httptest.NewRecorder()
+		h.HandleListCases(rec, requestBy(officer("Officer"), target, ""))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, body %s", target, rec.Code, rec.Body)
+			continue
+		}
+		if !reflect.DeepEqual(filters, []ListFilter{want}) {
+			t.Errorf("%s: filters = %+v, want %+v", target, filters, want)
+		}
+	}
+
+	for _, target := range []string{"/api/v1/cases?hs=0902", "/api/v1/cases?flow=EXPORT&flow=IMPORT"} {
+		h := NewCaseHandler(fakeCaseRepo{}, fakeTasks{}, newSet(t, nil, nil),
+			map[string]string{"officer": "Officer"}, WithAttributeFilters("flow", "port"))
+		rec := httptest.NewRecorder()
+		h.HandleListCases(rec, requestBy(officer("Officer"), target, ""))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", target, rec.Code)
+		}
+	}
+}
+
+// A key that could change the query, or that is already a list parameter, is refused
+// when the handler is built rather than on a request. A key named twice is one filter.
+func TestAttributeFilterKeys(t *testing.T) {
+	for _, key := range []string{"flow", "traderCompany", "_private", "port2"} {
+		if err := CheckAttributeFilters(key); err != nil {
+			t.Errorf("CheckAttributeFilters(%q) = %v, want nil", key, err)
+		}
+	}
+	for _, key := range []string{"", "2flow", "flo'w", "trade-flow", "traderCompany.name", "/flow", "q", "state", "offset", "limit"} {
+		if err := CheckAttributeFilters(key); err == nil {
+			t.Errorf("CheckAttributeFilters(%q) = nil, want an error", key)
+		}
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("NewCaseHandler with attribute filter %q did not panic", key)
+				}
+			}()
+			NewCaseHandler(fakeCaseRepo{}, fakeTasks{}, newSet(t, nil, nil), map[string]string{"officer": "Officer"}, WithAttributeFilters(key))
+		}()
+	}
+
+	h := NewCaseHandler(fakeCaseRepo{}, fakeTasks{}, newSet(t, nil, nil), map[string]string{"officer": "Officer"},
+		WithAttributeFilters("port", "flow"), WithAttributeFilters("flow"))
+	if !slices.Equal(h.attributeFilters, []string{"flow", "port"}) {
+		t.Errorf("attributeFilters = %v, want flow and port once each", h.attributeFilters)
+	}
+}

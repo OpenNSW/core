@@ -261,3 +261,38 @@ func TestEscapeLike(t *testing.T) {
 		}
 	}
 }
+
+// Attribute filters follow q and state, one condition per key in key order, with the key
+// in the query (so an index on attributes->>'key' serves it) and the value bound.
+func TestListCasesByAttributes(t *testing.T) {
+	repo, mock := newMockRepo(t)
+	cond := regexp.QuoteMeta(`AND case_parties.role IN ($2)
+) AND cases.state = $3 AND cases.attributes->>'flow' = $4 AND cases.attributes->>'port' = $5`)
+	mock.ExpectQuery(`SELECT count\(\*\) FROM cases WHERE EXISTS .*`+cond).
+		WithArgs("agency-a", "officer", "IN_PROGRESS", "EXPORT", "CMB").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`FROM cases\s+WHERE EXISTS .*`+cond+`.*`+regexp.QuoteMeta(`OFFSET $6 LIMIT $7`)).
+		WithArgs("agency-a", "officer", "IN_PROGRESS", "EXPORT", "CMB", 0, 20).
+		WillReturnRows(sqlmock.NewRows(rowColumns))
+
+	filter := ListFilter{State: "IN_PROGRESS", Attributes: map[string]string{"port": "CMB", "flow": "EXPORT"}}
+	if _, _, err := repo.ListCases(context.Background(), officers, filter, 0, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The repository checks attribute keys itself, so a caller that skips the handler still
+// cannot put an arbitrary key into the query; it is refused without one.
+func TestListCasesRefusesABadAttributeKey(t *testing.T) {
+	repo, mock := newMockRepo(t)
+	filter := ListFilter{Attributes: map[string]string{"flow' OR '1'='1": "x"}}
+	if _, _, err := repo.ListCases(context.Background(), officers, filter, 0, 20); err == nil {
+		t.Fatal("err = nil, want the key refused")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,7 +74,16 @@ type ListFilter struct {
 	Query string
 	// State, when set, keeps the cases in it: caseflow.CaseInProgress or CaseFinished.
 	State string
+	// Attributes keeps the cases whose cases.attributes has each key at its value, compared
+	// as text: {"flow": "EXPORT"} keeps the cases whose attributes.flow is "EXPORT". Each key
+	// is a top-level key matching attributeKeyPattern.
+	Attributes map[string]string
 }
+
+// attributeKeyPattern is what an attribute filter's key must be. The key is written into
+// the query, not bound, so that an index on (attributes->>'key') can serve it; the pattern
+// keeps quotes and every other character that could change the query out of it.
+var attributeKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // CaseRepository reads the cases an owner owns.
 type CaseRepository interface {
@@ -110,9 +122,10 @@ func owned(first int, owner Owner) (string, []any) {
 }
 
 // filtered returns cond with filter's conditions ANDed on, and args with their values
-// appended, numbering the new placeholders after args. Like owned, its text holds only
-// placeholders, so a query may join it in; every value is bound.
-func filtered(cond string, args []any, filter ListFilter) (string, []any) {
+// appended, numbering the new placeholders after args. Its text holds only placeholders and
+// attribute keys that match attributeKeyPattern, so a query may join it in; every value is
+// bound. Attribute conditions follow in key order, so a filter always gives the same query.
+func filtered(cond string, args []any, filter ListFilter) (string, []any, error) {
 	if filter.Query != "" {
 		args = append(args, "%"+escapeLike(strings.ToLower(filter.Query))+"%")
 		n := len(args)
@@ -122,7 +135,14 @@ func filtered(cond string, args []any, filter ListFilter) (string, []any) {
 		args = append(args, filter.State)
 		cond += fmt.Sprintf(` AND cases.state = $%d`, len(args))
 	}
-	return cond, args
+	for _, key := range slices.Sorted(maps.Keys(filter.Attributes)) {
+		if !attributeKeyPattern.MatchString(key) {
+			return "", nil, fmt.Errorf("attribute filter %q: not a valid key", key)
+		}
+		args = append(args, filter.Attributes[key])
+		cond += fmt.Sprintf(` AND cases.attributes->>'%s' = $%d`, key, len(args))
+	}
+	return cond, args, nil
 }
 
 // likeEscaper escapes LIKE's escape character and wildcards, so they match as themselves.
@@ -137,14 +157,17 @@ func (r *repository) ListCases(ctx context.Context, owner Owner, filter ListFilt
 		return []Case{}, 0, nil
 	}
 	cond, args := owned(1, owner)
-	cond, args = filtered(cond, args, filter)
+	cond, args, err := filtered(cond, args, filter)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int64
-	countQuery := `SELECT count(*) FROM cases WHERE ` + cond // #nosec G202 -- owned's and filtered's texts hold only numbered placeholders; every value is bound.
+	countQuery := `SELECT count(*) FROM cases WHERE ` + cond // #nosec G202 -- owned's and filtered's texts hold only numbered placeholders and checked attribute keys; every value is bound.
 	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	page := fmt.Sprintf("OFFSET $%d LIMIT $%d", len(args)+1, len(args)+2)
-	// #nosec G202 -- caseColumns is a constant, and owned's, filtered's and page's texts hold only numbered placeholders; every value is bound.
+	// #nosec G202 -- caseColumns is a constant, and owned's, filtered's and page's texts hold only numbered placeholders and checked attribute keys; every value is bound.
 	q := `
 		SELECT ` + caseColumns + `
 		FROM cases
