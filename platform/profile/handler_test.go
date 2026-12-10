@@ -72,7 +72,7 @@ func withAuthContext(r *http.Request, userID, ouHandle string) *http.Request {
 func TestHandler_HandleGetProfile_Unauthorized(t *testing.T) {
 	h := NewHandler(&stubUserService{}, &stubCompanyService{})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
 	w := httptest.NewRecorder()
 	h.HandleGetProfile(w, req)
 
@@ -89,7 +89,7 @@ func TestHandler_HandleGetProfile_UserNotFound(t *testing.T) {
 	}
 	h := NewHandler(uSvc, &stubCompanyService{})
 
-	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil), "user-1", "")
+	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/users/me", nil), "user-1", "")
 	w := httptest.NewRecorder()
 	h.HandleGetProfile(w, req)
 
@@ -106,7 +106,7 @@ func TestHandler_HandleGetProfile_UserNilWithoutError(t *testing.T) {
 	}
 	h := NewHandler(uSvc, &stubCompanyService{})
 
-	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil), "user-1", "")
+	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/users/me", nil), "user-1", "")
 	w := httptest.NewRecorder()
 	h.HandleGetProfile(w, req)
 
@@ -127,7 +127,7 @@ func TestHandler_HandleGetProfile_Success(t *testing.T) {
 		ID:       "company-1",
 		Name:     "Test Company",
 		OUHandle: "ou-handle-1",
-		Roles:    company.Roles{"cha"},
+		Roles:    company.Roles{"role-a"},
 	}
 
 	uSvc := &stubUserService{
@@ -143,7 +143,7 @@ func TestHandler_HandleGetProfile_Success(t *testing.T) {
 	}
 	h := NewHandler(uSvc, cSvc)
 
-	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil), "user-1", "ou-handle-1")
+	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/users/me", nil), "user-1", "ou-handle-1")
 	w := httptest.NewRecorder()
 	h.HandleGetProfile(w, req)
 
@@ -161,8 +161,8 @@ func TestHandler_HandleGetProfile_Success(t *testing.T) {
 	if resp.Company == nil || resp.Company.ID != "company-1" {
 		t.Errorf("expected company id 'company-1', got %+v", resp.Company)
 	}
-	if resp.Company != nil && (len(resp.Company.Roles) != 1 || resp.Company.Roles[0] != "cha") {
-		t.Errorf("expected company roles [cha], got %v", resp.Company.Roles)
+	if resp.Company != nil && (len(resp.Company.Roles) != 1 || resp.Company.Roles[0] != "role-a") {
+		t.Errorf("expected company roles [role-a], got %v", resp.Company.Roles)
 	}
 }
 
@@ -179,7 +179,7 @@ func TestHandler_HandleGetProfile_CompanyNotFound(t *testing.T) {
 	}
 	h := NewHandler(uSvc, cSvc)
 
-	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil), "user-1", "non-existent-ou")
+	req := withAuthContext(httptest.NewRequest(http.MethodGet, "/users/me", nil), "user-1", "non-existent-ou")
 	w := httptest.NewRecorder()
 	h.HandleGetProfile(w, req)
 

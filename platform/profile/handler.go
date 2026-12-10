@@ -33,7 +33,7 @@ func NewHandler(userSvc user.Service, companySvc company.Service) *Handler {
 	}
 }
 
-// UserProfile is the response shape for GET /api/v1/users/me. It trims the persisted
+// UserProfile is the response shape for GET /users/me. It trims the persisted
 // user.Record down to caller-facing fields and nests the caller's company summary when
 // the user is associated with one.
 type UserProfile struct {
@@ -46,7 +46,7 @@ type UserProfile struct {
 	Company     *company.Summary `json:"company,omitempty"`
 }
 
-// HandleGetProfile handles GET /api/v1/users/me.
+// HandleGetProfile handles GET /users/me.
 func (h *Handler) HandleGetProfile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, ok := authn.FromContext(ctx)
