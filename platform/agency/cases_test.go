@@ -249,3 +249,39 @@ func TestCaseHandlerEmptyTokenRole(t *testing.T) {
 		}
 	}
 }
+
+// Each listed case carries its attributes, and a case with none carries an empty object,
+// so a client can read attributes.<key> from every row.
+func TestCaseHandlerListsAttributes(t *testing.T) {
+	now := time.Now()
+	owner := Owner{OUHandle: "agency-a", Roles: []string{"officer"}}
+	repo := fakeCaseRepo{
+		cases: map[string]Case{
+			"C1": {ID: "C1", State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now,
+				Attributes: map[string]any{"traderCompany": map[string]any{"name": "Tea Co"}}},
+			"C2": {ID: "C2", State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now},
+		},
+		owners: map[string]Owner{"C1": owner, "C2": owner},
+	}
+	h := NewCaseHandler(repo, fakeTasks{}, newSet(t, nil, nil), map[string]string{"officer": "Officer"})
+
+	rec := httptest.NewRecorder()
+	h.HandleListCases(rec, requestBy(officer("Officer"), "/api/v1/cases", ""))
+	var page struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s, err = %v", rec.Code, rec.Body, err)
+	}
+	got := map[string]any{}
+	for _, item := range page.Items {
+		got[item["id"].(string)] = item["attributes"]
+	}
+	want := map[string]any{
+		"C1": map[string]any{"traderCompany": map[string]any{"name": "Tea Co"}},
+		"C2": map[string]any{},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("attributes by case = %v, want %v", got, want)
+	}
+}

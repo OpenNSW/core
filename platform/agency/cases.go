@@ -68,6 +68,9 @@ type CaseSummary struct {
 	State     string `json:"state"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
+	// Attributes are the case's cases.attributes, an object even when it has none, so a
+	// client can show any of them, such as attributes.traderCompany.name, as a column.
+	Attributes map[string]any `json:"attributes"`
 }
 
 // CaseDetail is the response of HandleGetCase.
@@ -186,10 +189,14 @@ func (h *CaseHandler) requireCatalogRole(w http.ResponseWriter, r *http.Request)
 
 func toSummary(c Case) CaseSummary {
 	s := CaseSummary{
-		ID:        c.ID,
-		State:     c.State,
-		CreatedAt: c.CreatedAt.Format(time.RFC3339),
-		UpdatedAt: c.UpdatedAt.Format(time.RFC3339),
+		ID:         c.ID,
+		State:      c.State,
+		CreatedAt:  c.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:  c.UpdatedAt.Format(time.RFC3339),
+		Attributes: c.Attributes,
+	}
+	if s.Attributes == nil {
+		s.Attributes = map[string]any{}
 	}
 	if c.Name != nil {
 		s.Name = *c.Name
