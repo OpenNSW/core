@@ -6,6 +6,7 @@ package agency
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/OpenNSW/core/taskflow/store"
 
 	"github.com/OpenNSW/core/platform/authn"
+	"github.com/OpenNSW/core/platform/caseflow"
 	"github.com/OpenNSW/core/platform/tasks"
 )
 
@@ -25,7 +27,19 @@ const (
 	errForbiddenRole = "catalog role required"
 	errCaseNotFound  = "case not found"
 	errInvalidPaging = "invalid pagination parameters"
+	errInvalidState  = "invalid state: want IN_PROGRESS or FINISHED"
 )
+
+// The query parameters HandleListCases reads. Any other is refused, so a misspelt filter
+// is a 400 rather than a list that silently isn't filtered.
+const (
+	paramOffset = "offset"
+	paramLimit  = "limit"
+	paramQuery  = "q"
+	paramState  = "state"
+)
+
+var listParams = []string{paramOffset, paramLimit, paramQuery, paramState}
 
 // TaskLister is the narrow surface CaseHandler needs from the task store: the tasks of a
 // case whose task templates list, in read.roles, one of the catalog roles the officer
@@ -100,9 +114,16 @@ type WorkflowNodeTemplate struct {
 
 // HandleListCases returns a page of the cases the officer's OU owns in a role
 // their token holds (case_parties), as the task gate decides who may open their tasks.
+// q keeps the cases whose id or name contains it, ignoring case, and state the cases in
+// that state; an empty value is no filter. The total counts the cases the filters keep.
 func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 	owner, ok := h.requireCatalogRole(w, r)
 	if !ok {
+		return
+	}
+	filter, msg := parseListFilter(r)
+	if msg != "" {
+		httputil.Error(w, r, http.StatusBadRequest, msg)
 		return
 	}
 	offsetParam, limitParam, err := pagination.ParsePaginationParams(r)
@@ -112,7 +133,7 @@ func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, limit := pagination.ResolvePaginationParams(offsetParam, limitParam)
 
-	cases, total, err := h.repo.ListCases(r.Context(), owner, offset, limit)
+	cases, total, err := h.repo.ListCases(r.Context(), owner, filter, offset, limit)
 	if err != nil {
 		httputil.InternalServerError(w, r, "failed to list cases", err)
 		return
@@ -122,6 +143,26 @@ func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 		items[i] = toSummary(c)
 	}
 	httputil.JSON(w, http.StatusOK, pagination.NewPageResult(items, total, offset, limit))
+}
+
+// parseListFilter reads the list's filters from r's query. A non-empty msg is why the
+// query was refused: a parameter HandleListCases doesn't read, one given more than once,
+// or an unknown state.
+func parseListFilter(r *http.Request) (ListFilter, string) {
+	query := r.URL.Query()
+	for name, values := range query {
+		if !slices.Contains(listParams, name) {
+			return ListFilter{}, fmt.Sprintf("unknown query parameter %q", name)
+		}
+		if len(values) > 1 {
+			return ListFilter{}, fmt.Sprintf("query parameter %q given more than once", name)
+		}
+	}
+	filter := ListFilter{Query: query.Get(paramQuery), State: query.Get(paramState)}
+	if filter.State != "" && filter.State != caseflow.CaseInProgress && filter.State != caseflow.CaseFinished {
+		return ListFilter{}, errInvalidState
+	}
+	return filter, ""
 }
 
 // HandleGetCase returns the case its {id} path value names, if the officer's OU owns it
