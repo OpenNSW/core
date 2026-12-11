@@ -13,7 +13,7 @@ const (
 	// ExecutionKindTopLevel is a workflow started directly via Manager.StartWorkflow.
 	ExecutionKindTopLevel ExecutionKind = "top_level"
 	// ExecutionKindSplitChild is a child workflow spawned by a SPLIT_TASK node running a
-	// real WorkflowDefinition template (e.g. a fanned-out OGA flow).
+	// real WorkflowDefinition template (e.g. a fanned-out sub-workflow).
 	ExecutionKindSplitChild ExecutionKind = "split_child"
 	// ExecutionKindInlineSubgraph is a synthetic child workflow extracted from a parent
 	// workflow by BATCH_SPLIT or PARALLEL_SPLIT (wrapped in _batch_start / _batch_end).
