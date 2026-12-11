@@ -45,3 +45,6 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | `tasks/systemcaller` | Completes task steps as the system principal, for code in the service itself |
 | `workflowadmin` | The admin view of a deployment's workflows: a workflow's engine state, and resolving or force-parking a step |
 | `agency` | An officer's view of the cases their organizational unit owns, and of the tasks on them their roles can read |
+| `profile` | HTTP handler for the authenticated caller's own profile and nested company summary |
+| `profile/company` | Company profiles: a company's name, organizational unit handle, roles and data, and the HTTP handler that lists companies |
+| `profile/user` | User profiles: the record a user gets on first sign-in, keyed by their identity provider ID |
