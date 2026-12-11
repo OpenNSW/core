@@ -61,10 +61,10 @@ func newObservedEnv(t *testing.T, rec *recordedEvents) (*testsuite.WorkflowTestS
 
 func TestLifecycleObserver_TopLevelWithMultipleEndNodes(t *testing.T) {
 	def := WorkflowDefinition{
-		ID: "customs_import_flow",
+		ID: "approval_flow",
 		Nodes: []Node{
 			{ID: "start", Type: NodeTypeStart},
-			{ID: "review", Type: NodeTypeTask, TaskTemplateID: "cusdec_review", OutputMapping: map[string]string{"approved": "approved"}},
+			{ID: "review", Type: NodeTypeTask, TaskTemplateID: "document_review", OutputMapping: map[string]string{"approved": "approved"}},
 			{ID: "decide", Type: NodeTypeGateway, GatewayType: GatewayTypeExclusiveSplit},
 			{ID: "end_approved", Type: NodeTypeEnd},
 			{ID: "end_rejected", Type: NodeTypeEnd},
@@ -111,7 +111,7 @@ func TestLifecycleObserver_TopLevelWithMultipleEndNodes(t *testing.T) {
 			started := rec.byKind(EventWorkflowStarted)
 			require.Len(t, started, 1)
 			require.Equal(t, ExecutionKindTopLevel, started[0].ExecutionKind)
-			require.Equal(t, "customs_import_flow", started[0].DefinitionID)
+			require.Equal(t, "approval_flow", started[0].DefinitionID)
 			require.Equal(t, "case-123", started[0].CaseID)
 			require.Equal(t, 2, started[0].ManifestVersion)
 
@@ -119,7 +119,7 @@ func TestLifecycleObserver_TopLevelWithMultipleEndNodes(t *testing.T) {
 			completed := rec.byKind(EventWorkflowCompleted)
 			require.Len(t, completed, 1)
 			require.Equal(t, ExecutionKindTopLevel, completed[0].ExecutionKind)
-			require.Equal(t, "customs_import_flow", completed[0].DefinitionID)
+			require.Equal(t, "approval_flow", completed[0].DefinitionID)
 			require.Equal(t, tc.wantEndNode, completed[0].NodeID)
 			require.Equal(t, OutcomeCompleted, completed[0].Outcome)
 
@@ -129,7 +129,7 @@ func TestLifecycleObserver_TopLevelWithMultipleEndNodes(t *testing.T) {
 				if ev.NodeID == "review" {
 					sawReview = true
 					require.Equal(t, NodeTypeTask, ev.NodeType)
-					require.Equal(t, "cusdec_review", ev.TaskTemplateID)
+					require.Equal(t, "document_review", ev.TaskTemplateID)
 					require.Equal(t, OutcomeCompleted, ev.Outcome)
 				}
 			}
@@ -181,42 +181,42 @@ func TestLifecycleObserver_SplitTaskChildWorkflowEmitsSplitChildKind(t *testing.
 	rec := &recordedEvents{}
 	_, env := newObservedEnv(t, rec)
 
-	ogaDef := WorkflowDefinition{
-		ID: "oga_npqs_permit",
+	childDef := WorkflowDefinition{
+		ID: "branch_review_flow",
 		Nodes: []Node{
-			{ID: "oga_start", Type: NodeTypeStart},
-			{ID: "oga_end_cleared", Type: NodeTypeEnd},
+			{ID: "branch_start", Type: NodeTypeStart},
+			{ID: "branch_end_approved", Type: NodeTypeEnd},
 		},
 		Edges: []Edge{
-			{ID: "e1", SourceID: "oga_start", TargetID: "oga_end_cleared"},
+			{ID: "e1", SourceID: "branch_start", TargetID: "branch_end_approved"},
 		},
 	}
 
 	parentDef := WorkflowDefinition{
-		ID: "consignment_flow",
+		ID: "parent_flow",
 		Nodes: []Node{
 			{ID: "start", Type: NodeTypeStart},
 			{
-				ID:   "oga_fanout",
+				ID:   "branch_fanout",
 				Type: NodeTypeSplitTask,
 				SplitTask: &SplitTaskConfig{
 					Mode:          SplitModeDifferentTemplates,
-					ItemsVariable: "agencies",
+					ItemsVariable: "branches",
 					FailureMode:   FailureModeCollectAll,
 				},
 			},
 			{ID: "end_done", Type: NodeTypeEnd},
 		},
 		Edges: []Edge{
-			{ID: "e1", SourceID: "start", TargetID: "oga_fanout"},
-			{ID: "e2", SourceID: "oga_fanout", TargetID: "end_done"},
+			{ID: "e1", SourceID: "start", TargetID: "branch_fanout"},
+			{ID: "e2", SourceID: "branch_fanout", TargetID: "end_done"},
 		},
 	}
 
 	acts := &Activities{
 		FetchWorkflowDefinitionHandler: func(_ int, templateID string) (WorkflowDefinition, error) {
-			require.Equal(t, "oga_npqs_permit", templateID)
-			return ogaDef, nil
+			require.Equal(t, "branch_review_flow", templateID)
+			return childDef, nil
 		},
 		WorkflowCompletedActivityHandler: func(context.Context, WorkflowCompletion) error { return nil },
 	}
@@ -224,34 +224,34 @@ func TestLifecycleObserver_SplitTaskChildWorkflowEmitsSplitChildKind(t *testing.
 	env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
 
 	env.ExecuteWorkflow("GraphInterpreterWorkflow", parentDef, map[string]any{
-		"agencies": []map[string]any{
-			{"template_id": "oga_npqs_permit", "branch_id": "npqs-1", "payload": map[string]any{}},
+		"branches": []map[string]any{
+			{"template_id": "branch_review_flow", "branch_id": "branch-1", "payload": map[string]any{}},
 		},
 	})
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
 
-	var sawParentStart, sawOGAStart bool
+	var sawParentStart, sawChildStart bool
 	for _, ev := range rec.byKind(EventWorkflowStarted) {
-		if ev.DefinitionID == "consignment_flow" && ev.ExecutionKind == ExecutionKindTopLevel {
+		if ev.DefinitionID == "parent_flow" && ev.ExecutionKind == ExecutionKindTopLevel {
 			sawParentStart = true
 		}
-		if ev.DefinitionID == "oga_npqs_permit" && ev.ExecutionKind == ExecutionKindSplitChild {
-			sawOGAStart = true
+		if ev.DefinitionID == "branch_review_flow" && ev.ExecutionKind == ExecutionKindSplitChild {
+			sawChildStart = true
 		}
 	}
 	require.True(t, sawParentStart, "expected top-level start event")
-	require.True(t, sawOGAStart, "expected split_child start event for OGA child flow")
+	require.True(t, sawChildStart, "expected split_child start event for child flow")
 
-	var sawOGAComplete bool
+	var sawChildComplete bool
 	for _, ev := range rec.byKind(EventWorkflowCompleted) {
-		if ev.DefinitionID == "oga_npqs_permit" {
-			sawOGAComplete = true
+		if ev.DefinitionID == "branch_review_flow" {
+			sawChildComplete = true
 			require.Equal(t, ExecutionKindSplitChild, ev.ExecutionKind)
-			require.Equal(t, "oga_end_cleared", ev.NodeID)
+			require.Equal(t, "branch_end_approved", ev.NodeID)
 		}
 	}
-	require.True(t, sawOGAComplete, "expected split_child completion event with oga_end_cleared")
+	require.True(t, sawChildComplete, "expected split_child completion event with branch_end_approved")
 }
 
 func TestLifecycleObserver_BatchInlineSubgraphKeepsRootDefID(t *testing.T) {
