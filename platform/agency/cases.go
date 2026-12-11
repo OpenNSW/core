@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Lanka Software Foundation
 
+// Package agency serves the case list and detail over the generic cases table, to the
+// users of whichever deployment mounts it: an agency's officers, or the traders and CHAs
+// of a single window. A user sees the cases their OU holds, in case_parties, in a catalog
+// role their token carries. The package is named for the mode that first used it; nothing
+// in it depends on agency mode.
 package agency
 
 import (
@@ -42,17 +47,17 @@ const (
 var listParams = []string{paramOffset, paramLimit, paramQuery, paramState}
 
 // TaskLister is the narrow surface CaseHandler needs from the task store: the tasks of a
-// case whose task templates list, in read.roles, one of the catalog roles the officer
+// case whose task templates list, in read.roles, one of the catalog roles the caller
 // holds. core's task store satisfies it. The roles must never be empty, or GetTasks would
-// list every task of the case: requireCatalogRole admits no officer without one.
+// list every task of the case: requireCatalogRole admits no caller without one.
 type TaskLister interface {
 	// A non-nil error means the tasks could not be read, not that there are none.
 	GetTasks(ctx context.Context, filter store.TaskFilter) ([]store.TaskRecord, error)
 }
 
-// CaseHandler serves the officer-facing case list and detail. Responses use the JSON
-// field names of the applicant-facing case list and detail, so a client that renders those
-// renders an agency case without changes.
+// CaseHandler serves the case list and detail to the users holding a catalog role, in
+// any mode. Responses use the JSON field names of the applicant-facing case list and
+// detail, so a client that renders those renders these cases without changes.
 type CaseHandler struct {
 	repo       CaseRepository
 	tasks      TaskLister
@@ -92,9 +97,10 @@ func CheckAttributeFilters(keys ...string) error {
 }
 
 // NewCaseHandler creates a CaseHandler. roles is the catalog's Roles map, from
-// catalog role to token role: an officer holding the token role of any of its entries may
+// catalog role to token role: a user holding the token role of any of its entries may
 // use the case views, sees the cases their OU owns in those roles, and in each the tasks
-// whose read.roles list one of them.
+// whose read.roles list one of them. An agency's catalog maps its officer roles; a single
+// window's maps trader and cha, the roles its case_parties record a company's OU in.
 func NewCaseHandler(repo CaseRepository, tasks TaskLister, artifacts *artifact.Set, roles map[string]string, opts ...Option) *CaseHandler {
 	tokenRoles := make(map[string][]string, len(roles))
 	for role, tokenRole := range roles {
@@ -152,7 +158,7 @@ type WorkflowNodeTemplate struct {
 	Type        string `json:"type"`
 }
 
-// HandleListCases returns a page of the cases the officer's OU owns in a role
+// HandleListCases returns a page of the cases the caller's OU owns in a role
 // their token holds (case_parties), as the task gate decides who may open their tasks.
 // q keeps the cases whose id or name contains it, ignoring case, state the cases in that
 // state, and each attribute filter (WithAttributeFilters) the cases whose attribute has
@@ -214,10 +220,10 @@ func (h *CaseHandler) parseListFilter(r *http.Request) (ListFilter, string) {
 	return filter, ""
 }
 
-// HandleGetCase returns the case its {id} path value names, if the officer's OU owns it
+// HandleGetCase returns the case its {id} path value names, if the caller's OU owns it
 // (otherwise 404, as for a case that does not exist), plus the tasks of every flow on it
-// that the officer may read. A task is listed when its task template's read.roles name a
-// catalog role the officer holds; one listing none is not.
+// that the caller may read. A task is listed when its task template's read.roles name a
+// catalog role the caller holds; one listing none is not.
 func (h *CaseHandler) HandleGetCase(w http.ResponseWriter, r *http.Request) {
 	owner, ok := h.requireCatalogRole(w, r)
 	if !ok {
@@ -254,7 +260,7 @@ func (h *CaseHandler) HandleGetCase(w http.ResponseWriter, r *http.Request) {
 // requireCatalogRole returns the caller as an Owner: their OU and the catalog roles their
 // token holds, sorted. It writes the error response and returns false unless the caller
 // is a user holding the token role of any catalog role. A machine client is authenticated
-// but never an officer, so it gets 403 rather than 401. An officer's roles come from their
+// but never a case user, so it gets 403 rather than 401. A user's roles come from their
 // token, so they hold them in every case.
 func (h *CaseHandler) requireCatalogRole(w http.ResponseWriter, r *http.Request) (Owner, bool) {
 	p, ok := authn.FromContext(r.Context())
@@ -269,7 +275,7 @@ func (h *CaseHandler) requireCatalogRole(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if len(roles) == 0 {
-		slog.WarnContext(r.Context(), "agency: case access denied, no catalog role held")
+		slog.WarnContext(r.Context(), "case access denied, no catalog role held")
 		httputil.Error(w, r, http.StatusForbidden, errForbiddenRole)
 		return Owner{}, false
 	}
@@ -295,8 +301,8 @@ func toSummary(c Case) CaseSummary {
 }
 
 // toNode maps a task record to the node states a case's action list groups by: a
-// task in none of the states listed below is IN_PROGRESS. The agency keeps its own
-// mapping so it can label states for its officers. name is the node's title (see
+// task in none of the states listed below is IN_PROGRESS. This package keeps its own
+// mapping so it can label states for its users. name is the node's title (see
 // tasks.Title).
 func toNode(t store.TaskRecord, name string) WorkflowNode {
 	state := "IN_PROGRESS"
