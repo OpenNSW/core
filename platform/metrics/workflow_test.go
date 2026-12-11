@@ -29,7 +29,7 @@ func TestNewWorkflowObserver_NilProviderAndDefaultScope(t *testing.T) {
 		obs(workflow.LifecycleEvent{
 			Kind:          workflow.EventWorkflowStarted,
 			ExecutionKind: workflow.ExecutionKindTopLevel,
-			DefinitionID:  "customs_import",
+			DefinitionID:  "approval_flow",
 		})
 	})
 }
@@ -43,17 +43,17 @@ func TestNewWorkflowObserver_RecordsWorkflowAndNodeMetrics(t *testing.T) {
 	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventWorkflowStarted,
 		ExecutionKind: workflow.ExecutionKindTopLevel,
-		DefinitionID:  "customs_import",
+		DefinitionID:  "approval_flow",
 		WorkflowID:    "wf-high-card-1",
 		CaseID:        "case-high-card-1",
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:           workflow.EventNodeCompleted,
 		ExecutionKind:  workflow.ExecutionKindTopLevel,
-		DefinitionID:   "customs_import",
-		NodeID:         "submit_cusdec",
+		DefinitionID:   "approval_flow",
+		NodeID:         "submit_form",
 		NodeType:       workflow.NodeTypeTask,
-		TaskTemplateID: "cusdec_form",
+		TaskTemplateID: "application_form",
 		Outcome:        workflow.OutcomeCompleted,
 		Duration:       12 * time.Second,
 		WorkflowID:     "wf-high-card-1",
@@ -63,7 +63,7 @@ func TestNewWorkflowObserver_RecordsWorkflowAndNodeMetrics(t *testing.T) {
 	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventWorkflowCompleted,
 		ExecutionKind: workflow.ExecutionKindTopLevel,
-		DefinitionID:  "customs_import",
+		DefinitionID:  "approval_flow",
 		NodeID:        "end_approved",
 		NodeType:      workflow.NodeTypeEnd,
 		Outcome:       workflow.OutcomeCompleted,
@@ -72,35 +72,35 @@ func TestNewWorkflowObserver_RecordsWorkflowAndNodeMetrics(t *testing.T) {
 		CaseID:        "case-high-card-1",
 	})
 
-	// Fanned-out OGA child flow starts and fails with abort.
+	// Fanned-out child workflow starts and fails with abort.
 	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventWorkflowStarted,
 		ExecutionKind: workflow.ExecutionKindSplitChild,
-		DefinitionID:  "oga_npqs",
+		DefinitionID:  "partner_review",
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:           workflow.EventNodeParked,
 		ExecutionKind:  workflow.ExecutionKindSplitChild,
-		DefinitionID:   "oga_npqs",
-		NodeID:         "call_npqs",
+		DefinitionID:   "partner_review",
+		NodeID:         "call_partner",
 		NodeType:       workflow.NodeTypeTask,
-		TaskTemplateID: "npqs_review",
+		TaskTemplateID: "partner_review_task",
 		ParkCategory:   workflow.ParkCategoryTaskFailure,
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:           workflow.EventNodeAdminResolved,
 		ExecutionKind:  workflow.ExecutionKindSplitChild,
-		DefinitionID:   "oga_npqs",
-		NodeID:         "call_npqs",
+		DefinitionID:   "partner_review",
+		NodeID:         "call_partner",
 		NodeType:       workflow.NodeTypeTask,
-		TaskTemplateID: "npqs_review",
+		TaskTemplateID: "partner_review_task",
 		ParkCategory:   workflow.ParkCategoryTaskFailure,
 		Outcome:        workflow.OutcomeAborted,
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventWorkflowFailed,
 		ExecutionKind: workflow.ExecutionKindSplitChild,
-		DefinitionID:  "oga_npqs",
+		DefinitionID:  "partner_review",
 		Outcome:       workflow.OutcomeAborted,
 		Duration:      30 * time.Second,
 	})
@@ -133,34 +133,34 @@ func TestNewWorkflowObserver_RecordsWorkflowAndNodeMetrics(t *testing.T) {
 	// Verify exact end_node_id and outcome on nsw.workflow.completed.
 	completedSum := metricsByName["nsw.workflow.completed"].Data.(metricdata.Sum[int64])
 	require.Len(t, completedSum.DataPoints, 2)
-	var sawCustomsApproved, sawOGAAborted bool
+	var sawApprovalCompleted, sawChildAborted bool
 	for _, dp := range completedSum.DataPoints {
 		def := attrString(dp.Attributes, "workflow.definition")
 		endNode := attrString(dp.Attributes, "end_node_id")
 		outcome := attrString(dp.Attributes, "outcome")
-		if def == "customs_import" && endNode == "end_approved" && outcome == "completed" {
-			sawCustomsApproved = true
+		if def == "approval_flow" && endNode == "end_approved" && outcome == "completed" {
+			sawApprovalCompleted = true
 			require.Equal(t, int64(1), dp.Value)
 		}
-		if def == "oga_npqs" && endNode == "" && outcome == "aborted" {
-			sawOGAAborted = true
+		if def == "partner_review" && endNode == "" && outcome == "aborted" {
+			sawChildAborted = true
 			require.Equal(t, int64(1), dp.Value)
 		}
 	}
-	require.True(t, sawCustomsApproved, "expected customs_import end_approved completed counter")
-	require.True(t, sawOGAAborted, "expected oga_npqs aborted counter")
+	require.True(t, sawApprovalCompleted, "expected approval_flow end_approved completed counter")
+	require.True(t, sawChildAborted, "expected partner_review aborted counter")
 
-	// Verify duration histogram recorded 90s for customs_import.
+	// Verify duration histogram recorded 90s for approval_flow.
 	durHist := metricsByName["nsw.workflow.duration"].Data.(metricdata.Histogram[float64])
-	var sawCustomsDur bool
+	var sawApprovalDur bool
 	for _, dp := range durHist.DataPoints {
-		if attrString(dp.Attributes, "workflow.definition") == "customs_import" {
-			sawCustomsDur = true
+		if attrString(dp.Attributes, "workflow.definition") == "approval_flow" {
+			sawApprovalDur = true
 			require.Equal(t, uint64(1), dp.Count)
 			require.InDelta(t, 90.0, dp.Sum, 1e-6)
 		}
 	}
-	require.True(t, sawCustomsDur)
+	require.True(t, sawApprovalDur)
 }
 
 func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *testing.T) {
