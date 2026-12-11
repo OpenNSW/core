@@ -94,6 +94,42 @@ func TestOptionsFromConfigTLSError(t *testing.T) {
 	}
 }
 
+func TestOptionsFromConfigMetricsHandler(t *testing.T) {
+	cfg := Config{Host: "localhost", Port: 7233, Namespace: "default"}
+
+	t.Run("default leaves MetricsHandler nil", func(t *testing.T) {
+		opts, err := optionsFromConfig(cfg)
+		if err != nil {
+			t.Fatalf("optionsFromConfig() error = %v", err)
+		}
+		if opts.MetricsHandler != nil {
+			t.Fatalf("MetricsHandler = %v, want nil", opts.MetricsHandler)
+		}
+	})
+
+	t.Run("WithMetricsHandler attaches handler", func(t *testing.T) {
+		handler := client.MetricsNopHandler
+		opts, err := optionsFromConfig(cfg, WithMetricsHandler(handler))
+		if err != nil {
+			t.Fatalf("optionsFromConfig() error = %v", err)
+		}
+		if opts.MetricsHandler != handler {
+			t.Fatalf("MetricsHandler = %v, want %v", opts.MetricsHandler, handler)
+		}
+	})
+
+	t.Run("nil option and nil handler are ignored", func(t *testing.T) {
+		handler := client.MetricsNopHandler
+		opts, err := optionsFromConfig(cfg, nil, WithMetricsHandler(handler), WithMetricsHandler(nil))
+		if err != nil {
+			t.Fatalf("optionsFromConfig() error = %v", err)
+		}
+		if opts.MetricsHandler != handler {
+			t.Fatalf("MetricsHandler = %v, want %v", opts.MetricsHandler, handler)
+		}
+	})
+}
+
 // serverStub answers the capabilities call the Temporal SDK makes when it
 // dials, and records the client certificate that call came with.
 type serverStub struct {
