@@ -25,10 +25,23 @@ type Action struct {
 // "Claim" here means a section laying claim to a command. It is unrelated to
 // the authorization claims in renderer.Facts.Claims, which decide whether a
 // section is rendered at all.
+//
+// PreConfirm optionally configures the dialog that asks the user before the
+// handle is sent; the data layer carries it without interpreting it.
 type HandleClaim struct {
-	Command string `json:"command"`
-	Label   string `json:"label"`
-	Element string `json:"element,omitempty"`
+	Command    string            `json:"command"`
+	Label      string            `json:"label"`
+	Element    string            `json:"element,omitempty"`
+	PreConfirm *HandlePreConfirm `json:"pre_confirm,omitempty"`
+}
+
+// HandlePreConfirm configures the dialog that asks the user to confirm a
+// handle before it is sent. Skip sends the handle without asking; an empty
+// Title or Description leaves the renderer's own text.
+type HandlePreConfirm struct {
+	Skip        bool   `json:"skip,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // SectionView is the per-zone trader-app metadata read from render.json

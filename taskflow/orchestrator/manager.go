@@ -84,6 +84,12 @@ type TaskCompletedCallback func(parentWorkflowID string, parentStepID string, fi
 // Callers serving HTTP should answer 409 and have the client refetch.
 var ErrStaleStep = errors.New("step is no longer the active step of the task")
 
+// ErrStepConflict is returned, wrapped, when a plugin's Resume refuses the call because the step's
+// state has moved on since the caller's view of it, such as a cancel for a payment that already
+// settled. Nothing is written and the step is unchanged. Callers serving HTTP should answer 409
+// and have the client refetch.
+var ErrStepConflict = errors.New("the step's state has changed")
+
 // ErrTaskNotOpen is returned by CancelTask for a task that has completed or does not exist.
 var ErrTaskNotOpen = errors.New("task is not open: it has completed or does not exist")
 

@@ -290,7 +290,7 @@ What your host needs to do:
 
 ## Error semantics
 
-`ErrStaleStep` and `ErrStepIDRequired` (see `CompleteTaskStep`) are for your HTTP layer to map to 409 and 400. `ErrStepNotGuarded` (see [Requiring an authorization extension](#requiring-an-authorization-extension)) maps to 403. `ErrTaskNotFound`, from `CompleteTaskStep`, `GetTaskRenderInfo`, `SaveDraft` and the claim methods, maps to 404. It is the same value as `store.ErrTaskNotFound`. Any other error from these methods (the store could not read the task, for example) is not a 404: answer it with 5xx so the client retries. The claim errors are listed in [Task claims](#7-task-claims). `engine.ErrActivationNotPending` is what `CompleteActivation` returns for a step that already completed or never existed.
+`ErrStaleStep` and `ErrStepConflict` (a plugin's `Resume` refused the call because the step's state moved on) are for your HTTP layer to map to 409, and `ErrStepIDRequired` (see `CompleteTaskStep`) to 400. `ErrStepNotGuarded` (see [Requiring an authorization extension](#requiring-an-authorization-extension)) maps to 403. `ErrTaskNotFound`, from `CompleteTaskStep`, `GetTaskRenderInfo`, `SaveDraft` and the claim methods, maps to 404. It is the same value as `store.ErrTaskNotFound`. Any other error from these methods (the store could not read the task, for example) is not a 404: answer it with 5xx so the client retries. The claim errors are listed in [Task claims](#7-task-claims). `engine.ErrActivationNotPending` is what `CompleteActivation` returns for a step that already completed or never existed.
 
 The orchestrator uses two sentinel errors to signal "this isn't really an error, the workflow should park":
 
