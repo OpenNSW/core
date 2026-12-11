@@ -19,7 +19,8 @@
 //
 // The data must have the shape its declaration says. A field that holds a list
 // of files is declared with "[*]", one that holds one file without it. Where a
-// path meets another shape, Replace fails rather than leave a file unprotected.
+// path meets another shape, Values and Replace fail rather than leave a file
+// unprotected.
 //
 // The package is pure: it does no I/O and knows nothing of what the values
 // are rewritten to.
@@ -119,6 +120,25 @@ func (p Path) Rebase(prefix string) (rebased Path, ok bool) {
 	return Path{segments: p.segments[1:]}, true
 }
 
+// Values returns each non-empty string at paths in data, in the order the
+// paths and array elements appear, leaving data unchanged. data must be
+// JSON-decoded (objects as map[string]any, arrays as []any).
+//
+// A missing value, null or an empty string is skipped: there is no file there.
+// Any other value of another shape than the path declares is an error that
+// wraps ErrShape and names where the path met it.
+func Values(data any, paths []Path) ([]string, error) {
+	var values []string
+	err := walk(data, paths, func(s string) (string, bool, error) {
+		values = append(values, s)
+		return "", false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
 // Replace replaces each non-empty string at paths in data with fn's result,
 // in place, so the caller passes its own copy. data must be JSON-decoded
 // (objects as map[string]any, arrays as []any).
@@ -128,20 +148,30 @@ func (p Path) Rebase(prefix string) (rebased Path, ok bool) {
 // wraps ErrShape and names where the path met it. So is the first error from
 // fn, which stops the walk and is returned wrapped, so errors.Is sees it.
 func Replace(data any, paths []Path, fn func(string) (string, error)) error {
+	return walk(data, paths, func(s string) (string, bool, error) {
+		replaced, err := fn(s)
+		if err != nil {
+			return "", false, err
+		}
+		return replaced, true, nil
+	})
+}
+
+func walk(data any, paths []Path, visit func(string) (string, bool, error)) error {
 	for _, p := range paths {
 		if len(p.segments) == 0 {
 			continue
 		}
-		if err := replaceIn(data, p.segments, "", fn); err != nil {
+		if err := walkIn(data, p.segments, "", visit); err != nil {
 			return fmt.Errorf("filefields: %s: %w", p, err)
 		}
 	}
 	return nil
 }
 
-// replaceIn replaces the strings at segments under node, an object. at is the
-// part of the path that led to node, for errors.
-func replaceIn(node any, segments []segment, at string, fn func(string) (string, error)) error {
+// walkIn walks the strings at segments under node, an object. at is the part
+// of the path that led to node, for errors.
+func walkIn(node any, segments []segment, at string, visit func(string) (string, bool, error)) error {
 	if node == nil {
 		return nil
 	}
@@ -161,51 +191,57 @@ func replaceIn(node any, segments []segment, at string, fn func(string) (string,
 	if !ok {
 		return nil
 	}
-	replaced, err := replaceValue(v, seg.arrays, segments[1:], at, fn)
+	replaced, write, err := walkValue(v, seg.arrays, segments[1:], at, visit)
 	if err != nil {
 		return err
 	}
-	obj[seg.name] = replaced
+	if write {
+		obj[seg.name] = replaced
+	}
 	return nil
 }
 
-// replaceValue returns v with the strings under it replaced: it steps into
-// arrays levels of array, then follows rest.
-func replaceValue(v any, arrays int, rest []segment, at string, fn func(string) (string, error)) (any, error) {
+// walkValue steps into arrays levels of array, then follows rest. When it
+// reaches a non-empty string at the end of a path, it calls visit; when visit
+// returns write == true, the caller stores the returned string back into its
+// container.
+func walkValue(v any, arrays int, rest []segment, at string, visit func(string) (string, bool, error)) (string, bool, error) {
 	if v == nil {
-		return v, nil
+		return "", false, nil
 	}
 	if arrays > 0 {
 		arr, ok := v.([]any)
 		if !ok {
 			if _, one := v.(string); one && arrays == 1 && len(rest) == 0 {
-				return nil, shapeError(at, v, "not a list; declare it without [*]")
+				return "", false, shapeError(at, v, "not a list; declare it without [*]")
 			}
-			return nil, shapeError(at, v, "not a list")
+			return "", false, shapeError(at, v, "not a list")
 		}
 		at += "[*]"
 		for i, el := range arr {
-			replaced, err := replaceValue(el, arrays-1, rest, at, fn)
+			replaced, write, err := walkValue(el, arrays-1, rest, at, visit)
 			if err != nil {
-				return nil, err
+				return "", false, err
 			}
-			arr[i] = replaced
+			if write {
+				arr[i] = replaced
+			}
 		}
-		return arr, nil
+		return "", false, nil
 	}
 	if len(rest) > 0 {
-		return v, replaceIn(v, rest, at, fn)
+		return "", false, walkIn(v, rest, at, visit)
 	}
 	switch value := v.(type) {
 	case string:
 		if value == "" {
-			return v, nil
+			return "", false, nil
 		}
-		return fn(value)
+		return visit(value)
 	case []any:
-		return nil, shapeError(at, v, "not one file; declare "+at+"[*]")
+		return "", false, shapeError(at, v, "not one file; declare "+at+"[*]")
 	default:
-		return nil, shapeError(at, v, "not a file")
+		return "", false, shapeError(at, v, "not a file")
 	}
 }
 
