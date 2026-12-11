@@ -29,7 +29,7 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`storage`](storage/README.md) | Serves a deployment's files from a `storage` library backend or a proxy onto another service |
 | [`storage/filetoken`](storage/filetoken/README.md) | Seals a grant (resource, holder, scopes) into an opaque encrypted token, and opens it |
 | [`storage/fileaccess`](storage/fileaccess/README.md) | Decides who a file token is for, what it allows and how long it lasts |
-| [`payloadschema`](payloadschema/README.md) | Checks step submissions against their JSON Schema, and their search fields against the services that offer them |
+| [`payloadschema`](payloadschema/README.md) | Checks step submissions against their JSON Schema |
 | [`taskauthz`](taskauthz/README.md) | The shared vocabulary of task authorization |
 | [`tasktypes`](tasktypes/README.md) | The generic task types a workflow step names, such as `AUTH_API_CALL`, `EXTERNAL_REVIEW` and `PAYMENT` |
 | [`payment`](payment/README.md) | Connects `core/payment` to the task engine and to `refid` |
@@ -45,3 +45,6 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | `tasks/systemcaller` | Completes task steps as the system principal, for code in the service itself |
 | `workflowadmin` | The admin view of a deployment's workflows: a workflow's engine state, and resolving or force-parking a step |
 | `agency` | An officer's view of the cases their organizational unit owns, and of the tasks on them their roles can read |
+| `profile` | HTTP handler for the authenticated caller's own profile and nested company summary |
+| `profile/company` | Company profiles: a company's name, organizational unit handle, roles and data, and the HTTP handler that lists companies |
+| `profile/user` | User profiles: the record a user gets on first sign-in, keyed by their identity provider ID |
