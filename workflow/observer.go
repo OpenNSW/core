@@ -28,19 +28,23 @@ const (
 	// EventWorkflowStarted is emitted once when GraphInterpreterWorkflow begins executing
 	// its START node.
 	EventWorkflowStarted LifecycleEventKind = "workflow_started"
-	// EventWorkflowCompleted is emitted when execution reaches an END node and completes it.
-	// NodeID carries the specific END node ID reached.
+	// EventWorkflowCompleted is emitted once when GraphInterpreterWorkflow finishes with
+	// StatusCompleted. NodeID carries the specific END node ID reached, or is empty if the
+	// graph terminated at a non-END node with no outgoing edges.
 	EventWorkflowCompleted LifecycleEventKind = "workflow_completed"
 	// EventWorkflowFailed is emitted when GraphInterpreterWorkflow exits with an error
 	// (validation error, cancellation, or admin abort).
 	EventWorkflowFailed LifecycleEventKind = "workflow_failed"
+	// EventNodeStarted is emitted whenever a node run begins (both initial entry and
+	// AdminActionRetry), carrying the fresh ActivationID and Seq minted for that run.
+	EventNodeStarted LifecycleEventKind = "node_started"
 	// EventNodeCompleted is emitted whenever any node transitions to NodeStatusCompleted,
 	// including nodes resolved via AdminActionComplete.
 	EventNodeCompleted LifecycleEventKind = "node_completed"
 	// EventNodeParked is emitted when a node enters NodeStatusAwaitingAdmin.
 	EventNodeParked LifecycleEventKind = "node_parked"
 	// EventNodeAdminResolved is emitted when a parked node receives an admin resolution
-	// action (RETRY, COMPLETE, or ABORT).
+	// action (RETRY, COMPLETE, or ABORT). Duration carries the time spent parked.
 	EventNodeAdminResolved LifecycleEventKind = "node_admin_resolved"
 )
 
