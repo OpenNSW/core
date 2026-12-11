@@ -69,6 +69,15 @@ func NewWorkflowObserver(mp metric.MeterProvider, scope string) (workflow.Lifecy
 		return nil, fmt.Errorf("metrics: create nsw.workflow.duration: %w", err)
 	}
 
+	nodeStarted, err := meter.Int64Counter(
+		"nsw.workflow.node.started",
+		metric.WithUnit("{node}"),
+		metric.WithDescription("Number of workflow node runs started."),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("metrics: create nsw.workflow.node.started: %w", err)
+	}
+
 	nodeCompleted, err := meter.Int64Counter(
 		"nsw.workflow.node.completed",
 		metric.WithUnit("{node}"),
@@ -133,6 +142,18 @@ func NewWorkflowObserver(mp metric.MeterProvider, scope string) (workflow.Lifecy
 			)
 			wfCompleted.Add(bg, 1, attrs)
 			wfDuration.Record(bg, ev.Duration.Seconds(), attrs)
+
+		case workflow.EventNodeStarted:
+			if isSyntheticInlineNode(ev) {
+				return
+			}
+			nodeStarted.Add(bg, 1, metric.WithAttributes(
+				scopeAttr,
+				attribute.String("workflow.definition", ev.DefinitionID),
+				attribute.String("node.id", ev.NodeID),
+				attribute.String("node.type", string(ev.NodeType)),
+				attribute.String("task.template", ev.TaskTemplateID),
+			))
 
 		case workflow.EventNodeCompleted:
 			if isSyntheticInlineNode(ev) {

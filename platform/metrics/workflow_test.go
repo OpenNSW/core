@@ -39,13 +39,24 @@ func TestNewWorkflowObserver_RecordsWorkflowAndNodeMetrics(t *testing.T) {
 	obs, err := NewWorkflowObserver(mp, "workflow")
 	require.NoError(t, err)
 
-	// Top-level workflow starts, completes a task node, and reaches end_approved.
+	// Top-level workflow starts, runs a task node, and reaches end_approved.
 	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventWorkflowStarted,
 		ExecutionKind: workflow.ExecutionKindTopLevel,
 		DefinitionID:  "approval_flow",
 		WorkflowID:    "wf-high-card-1",
 		CaseID:        "case-high-card-1",
+	})
+	obs(workflow.LifecycleEvent{
+		Kind:           workflow.EventNodeStarted,
+		ExecutionKind:  workflow.ExecutionKindTopLevel,
+		DefinitionID:   "approval_flow",
+		NodeID:         "submit_form",
+		NodeType:       workflow.NodeTypeTask,
+		TaskTemplateID: "application_form",
+		WorkflowID:     "wf-high-card-1",
+		CaseID:         "case-high-card-1",
+		ActivationID:   "act-high-card-1",
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:           workflow.EventNodeCompleted,
@@ -125,6 +136,7 @@ func TestNewWorkflowObserver_RecordsWorkflowAndNodeMetrics(t *testing.T) {
 	require.Contains(t, metricsByName, "nsw.workflow.started")
 	require.Contains(t, metricsByName, "nsw.workflow.completed")
 	require.Contains(t, metricsByName, "nsw.workflow.duration")
+	require.Contains(t, metricsByName, "nsw.workflow.node.started")
 	require.Contains(t, metricsByName, "nsw.workflow.node.completed")
 	require.Contains(t, metricsByName, "nsw.workflow.node.duration")
 	require.Contains(t, metricsByName, "nsw.workflow.node.parked")
@@ -174,12 +186,27 @@ func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *tes
 		DefinitionID:  "inspection_flow",
 	})
 	obs(workflow.LifecycleEvent{
+		Kind:          workflow.EventNodeStarted,
+		ExecutionKind: workflow.ExecutionKindInlineSubgraph,
+		DefinitionID:  "inspection_flow",
+		NodeID:        workflow.InlineSubgraphStartNodeID,
+		NodeType:      workflow.NodeTypeStart,
+	})
+	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventNodeCompleted,
 		ExecutionKind: workflow.ExecutionKindInlineSubgraph,
 		DefinitionID:  "inspection_flow",
 		NodeID:        workflow.InlineSubgraphStartNodeID,
 		NodeType:      workflow.NodeTypeStart,
 		Outcome:       workflow.OutcomeCompleted,
+	})
+	obs(workflow.LifecycleEvent{
+		Kind:           workflow.EventNodeStarted,
+		ExecutionKind:  workflow.ExecutionKindInlineSubgraph,
+		DefinitionID:   "inspection_flow",
+		NodeID:         "lab_check",
+		NodeType:       workflow.NodeTypeTask,
+		TaskTemplateID: "lab_tpl",
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:           workflow.EventNodeCompleted,
@@ -190,6 +217,13 @@ func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *tes
 		TaskTemplateID: "lab_tpl",
 		Outcome:        workflow.OutcomeCompleted,
 		Duration:       5 * time.Second,
+	})
+	obs(workflow.LifecycleEvent{
+		Kind:          workflow.EventNodeStarted,
+		ExecutionKind: workflow.ExecutionKindInlineSubgraph,
+		DefinitionID:  "inspection_flow",
+		NodeID:        workflow.InlineSubgraphEndNodeID,
+		NodeType:      workflow.NodeTypeEnd,
 	})
 	obs(workflow.LifecycleEvent{
 		Kind:          workflow.EventNodeCompleted,
@@ -219,7 +253,12 @@ func TestNewWorkflowObserver_SkipsInlineSubgraphWrappersButKeepsRealNodes(t *tes
 
 	require.NotContains(t, names, "nsw.workflow.started", "inline subgraph should not increment workflow.started")
 	require.NotContains(t, names, "nsw.workflow.completed", "inline subgraph should not increment workflow.completed")
+	require.Contains(t, names, "nsw.workflow.node.started")
 	require.Contains(t, names, "nsw.workflow.node.completed")
+
+	startedSum := names["nsw.workflow.node.started"].Data.(metricdata.Sum[int64])
+	require.Len(t, startedSum.DataPoints, 1)
+	require.Equal(t, "lab_check", attrString(startedSum.DataPoints[0].Attributes, "node.id"))
 
 	nodeSum := names["nsw.workflow.node.completed"].Data.(metricdata.Sum[int64])
 	require.Len(t, nodeSum.DataPoints, 1)
