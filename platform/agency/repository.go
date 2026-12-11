@@ -6,6 +6,7 @@ package agency
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,6 +23,38 @@ type Case struct {
 	State     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Attributes are the case's cases.attributes: values about the case that the systems
+	// its flows run on may see, such as the trader company's name. Never nil.
+	Attributes map[string]any
+}
+
+// caseColumns are the cases columns a Case is scanned from, in scanCase's order.
+const caseColumns = "id, name, state, created_at, updated_at, attributes"
+
+// rowScanner is the Scan of a *sql.Row or *sql.Rows.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanCase reads one row of caseColumns. cases.attributes is a JSON object (its CHECK
+// constraint says so), decoded into Attributes; NULL or {} is an empty map.
+func scanCase(row rowScanner) (Case, error) {
+	var c Case
+	var attributes []byte
+	if err := row.Scan(&c.ID, &c.Name, &c.State, &c.CreatedAt, &c.UpdatedAt, &attributes); err != nil {
+		return Case{}, err
+	}
+	c.Attributes = map[string]any{}
+	if len(attributes) > 0 {
+		if err := json.Unmarshal(attributes, &c.Attributes); err != nil {
+			return Case{}, fmt.Errorf("case %s: attributes: %w", c.ID, err)
+		}
+		// JSON null decodes to a nil map.
+		if c.Attributes == nil {
+			c.Attributes = map[string]any{}
+		}
+	}
+	return c, nil
 }
 
 // Owner is who reads a case: an OU, by its handle, in any of a set of catalog roles. A
@@ -77,9 +110,9 @@ func (r *repository) ListCases(ctx context.Context, owner Owner, offset, limit i
 		return nil, 0, err
 	}
 	page := fmt.Sprintf("OFFSET $%d LIMIT $%d", len(args)+1, len(args)+2)
-	// #nosec G202 -- owned's and page's texts hold only numbered placeholders; every value is bound.
+	// #nosec G202 -- caseColumns is a constant, and owned's and page's texts hold only numbered placeholders; every value is bound.
 	q := `
-		SELECT id, name, state, created_at, updated_at
+		SELECT ` + caseColumns + `
 		FROM cases
 		WHERE ` + cond + `
 		ORDER BY created_at DESC
@@ -92,8 +125,8 @@ func (r *repository) ListCases(ctx context.Context, owner Owner, offset, limit i
 	defer func() { _ = rows.Close() }()
 	cases := []Case{}
 	for rows.Next() {
-		var c Case
-		if err := rows.Scan(&c.ID, &c.Name, &c.State, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		c, err := scanCase(rows)
+		if err != nil {
 			return nil, 0, err
 		}
 		cases = append(cases, c)
@@ -109,10 +142,8 @@ func (r *repository) GetCase(ctx context.Context, owner Owner, id string) (*Case
 		return nil, ErrCaseNotFound
 	}
 	cond, args := owned(2, owner)
-	q := `SELECT id, name, state, created_at, updated_at FROM cases WHERE id = $1 AND ` + cond // #nosec G202 -- owned's text holds only numbered placeholders; every value is bound.
-	var c Case
-	err := r.db.QueryRowContext(ctx, q, append([]any{id}, args...)...).
-		Scan(&c.ID, &c.Name, &c.State, &c.CreatedAt, &c.UpdatedAt)
+	q := `SELECT ` + caseColumns + ` FROM cases WHERE id = $1 AND ` + cond // #nosec G202 -- caseColumns is a constant and owned's text holds only numbered placeholders; every value is bound.
+	c, err := scanCase(r.db.QueryRowContext(ctx, q, append([]any{id}, args...)...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCaseNotFound
 	}
