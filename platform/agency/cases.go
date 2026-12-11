@@ -58,13 +58,44 @@ type CaseHandler struct {
 	tasks      TaskLister
 	artifacts  *artifact.Set       // resolves each task's render config for its title
 	tokenRoles map[string][]string // token role -> the catalog roles mapped to it
+	// attributeFilters are the top-level attribute keys the list may filter on, each also a
+	// query parameter it reads (see WithAttributeFilters).
+	attributeFilters []string
+}
+
+// Option adjusts the CaseHandler NewCaseHandler builds.
+type Option func(*CaseHandler)
+
+// WithAttributeFilters lets the case list filter on each named top-level key of
+// cases.attributes: with "flow", ?flow=EXPORT keeps the cases whose attributes.flow is
+// "EXPORT". A key not named stays an unknown query parameter. Give each key an index on
+// (attributes->>'key'), or its filter reads every case the caller owns. NewCaseHandler
+// panics on a key CheckAttributeFilters refuses, so check keys read from configuration
+// with it first.
+func WithAttributeFilters(keys ...string) Option {
+	return func(h *CaseHandler) { h.attributeFilters = append(h.attributeFilters, keys...) }
+}
+
+// CheckAttributeFilters returns why keys cannot be attribute filters, or nil: a key must
+// be letters, digits and underscores, not starting with a digit, and must not be a query
+// parameter the list already reads (offset, limit, q, state).
+func CheckAttributeFilters(keys ...string) error {
+	for _, key := range keys {
+		if !attributeKeyPattern.MatchString(key) {
+			return fmt.Errorf("attribute filter %q: want letters, digits and underscores, not starting with a digit", key)
+		}
+		if slices.Contains(listParams, key) {
+			return fmt.Errorf("attribute filter %q: the case list already reads that query parameter", key)
+		}
+	}
+	return nil
 }
 
 // NewCaseHandler creates a CaseHandler. roles is the catalog's Roles map, from
 // catalog role to token role: an officer holding the token role of any of its entries may
 // use the case views, sees the cases their OU owns in those roles, and in each the tasks
 // whose read.roles list one of them.
-func NewCaseHandler(repo CaseRepository, tasks TaskLister, artifacts *artifact.Set, roles map[string]string) *CaseHandler {
+func NewCaseHandler(repo CaseRepository, tasks TaskLister, artifacts *artifact.Set, roles map[string]string, opts ...Option) *CaseHandler {
 	tokenRoles := make(map[string][]string, len(roles))
 	for role, tokenRole := range roles {
 		// An empty token role would match a caller whose roles hold an empty string.
@@ -72,7 +103,16 @@ func NewCaseHandler(repo CaseRepository, tasks TaskLister, artifacts *artifact.S
 			tokenRoles[tokenRole] = append(tokenRoles[tokenRole], role)
 		}
 	}
-	return &CaseHandler{repo: repo, tasks: tasks, artifacts: artifacts, tokenRoles: tokenRoles}
+	h := &CaseHandler{repo: repo, tasks: tasks, artifacts: artifacts, tokenRoles: tokenRoles}
+	for _, opt := range opts {
+		opt(h)
+	}
+	if err := CheckAttributeFilters(h.attributeFilters...); err != nil {
+		panic("agency: " + err.Error())
+	}
+	slices.Sort(h.attributeFilters)
+	h.attributeFilters = slices.Compact(h.attributeFilters)
+	return h
 }
 
 // CaseSummary is one row of the page HandleListCases returns.
@@ -114,14 +154,15 @@ type WorkflowNodeTemplate struct {
 
 // HandleListCases returns a page of the cases the officer's OU owns in a role
 // their token holds (case_parties), as the task gate decides who may open their tasks.
-// q keeps the cases whose id or name contains it, ignoring case, and state the cases in
-// that state; an empty value is no filter. The total counts the cases the filters keep.
+// q keeps the cases whose id or name contains it, ignoring case, state the cases in that
+// state, and each attribute filter (WithAttributeFilters) the cases whose attribute has
+// that value; an empty value is no filter. The total counts the cases the filters keep.
 func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 	owner, ok := h.requireCatalogRole(w, r)
 	if !ok {
 		return
 	}
-	filter, msg := parseListFilter(r)
+	filter, msg := h.parseListFilter(r)
 	if msg != "" {
 		httputil.Error(w, r, http.StatusBadRequest, msg)
 		return
@@ -148,10 +189,10 @@ func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 // parseListFilter reads the list's filters from r's query. A non-empty msg is why the
 // query was refused: a parameter HandleListCases doesn't read, one given more than once,
 // or an unknown state.
-func parseListFilter(r *http.Request) (ListFilter, string) {
+func (h *CaseHandler) parseListFilter(r *http.Request) (ListFilter, string) {
 	query := r.URL.Query()
 	for name, values := range query {
-		if !slices.Contains(listParams, name) {
+		if !slices.Contains(listParams, name) && !slices.Contains(h.attributeFilters, name) {
 			return ListFilter{}, fmt.Sprintf("unknown query parameter %q", name)
 		}
 		if len(values) > 1 {
@@ -161,6 +202,14 @@ func parseListFilter(r *http.Request) (ListFilter, string) {
 	filter := ListFilter{Query: query.Get(paramQuery), State: query.Get(paramState)}
 	if filter.State != "" && filter.State != caseflow.CaseInProgress && filter.State != caseflow.CaseFinished {
 		return ListFilter{}, errInvalidState
+	}
+	for _, key := range h.attributeFilters {
+		if value := query.Get(key); value != "" {
+			if filter.Attributes == nil {
+				filter.Attributes = map[string]string{}
+			}
+			filter.Attributes[key] = value
+		}
 	}
 	return filter, ""
 }
