@@ -294,10 +294,20 @@ func TestPostgresStore_Updates(t *testing.T) {
 		}},
 		{
 			name:  "update every field",
-			query: exactly(`UPDATE company_records SET name = $1, ou_handle = $2, roles = $3, updated_at = now() WHERE id = $4`),
-			args:  []any{name, handle, `{role-a,"has space"}`, "co-1"},
+			query: exactly(`UPDATE company_records SET name = $1, ou_handle = $2, roles = $3, data = $4::jsonb, updated_at = now() WHERE id = $5`),
+			args:  []any{name, handle, `{role-a,"has space"}`, `{"k":"v"}`, "co-1"},
 			run: func(s *postgresStore) error {
-				return s.UpdateFields(context.Background(), "co-1", CompanyFieldsUpdate{Name: &name, OUHandle: &handle, Roles: &roles})
+				return s.UpdateFields(context.Background(), "co-1", CompanyFieldsUpdate{
+					Name: &name, OUHandle: &handle, Roles: &roles, Data: []byte(`{"k":"v"}`),
+				})
+			},
+		},
+		{
+			name:  "update data only",
+			query: exactly(`UPDATE company_records SET data = $1::jsonb, updated_at = now() WHERE id = $2`),
+			args:  []any{`{}`, "co-1"},
+			run: func(s *postgresStore) error {
+				return s.UpdateFields(context.Background(), "co-1", CompanyFieldsUpdate{Data: []byte(`{}`)})
 			},
 		},
 		{
@@ -432,14 +442,25 @@ func TestPostgresStore_Upsert_OUHandleConflict(t *testing.T) {
 	expectMet(t, mock)
 }
 
-func TestPostgresStore_Insert_UniqueViolationIsWrapped(t *testing.T) {
+func TestPostgresStore_Insert_UniqueViolationIsCompanyConflict(t *testing.T) {
 	st, mock := setupPostgresStore(t)
 	mock.ExpectQuery(insertSQL).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).WillReturnError(uniqueViolationErr())
 
 	err := st.Insert(context.Background(), newRecord())
+	if !errors.Is(err, ErrCompanyConflict) || errors.Is(err, ErrOUHandleConflict) {
+		t.Fatalf("expected ErrCompanyConflict, got %v", err)
+	}
+	expectMet(t, mock)
+}
+
+func TestPostgresStore_Insert_OtherConstraintIsWrapped(t *testing.T) {
+	st, mock := setupPostgresStore(t)
+	mock.ExpectQuery(insertSQL).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).WillReturnError(otherPgErr())
+
+	err := st.Insert(context.Background(), newRecord())
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || errors.Is(err, ErrOUHandleConflict) || !strings.Contains(err.Error(), "database insert failed") {
-		t.Fatalf("expected the wrapped unique violation, got %v", err)
+	if !errors.As(err, &pgErr) || errors.Is(err, ErrCompanyConflict) || !strings.Contains(err.Error(), "database insert failed") {
+		t.Fatalf("expected the wrapped database error, got %v", err)
 	}
 	expectMet(t, mock)
 }
