@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Lanka Software Foundation
 
-// Package payloadschema provides nsw-srilanka's payload schema validation
-// extension: a PRE_RESUME check that a task step submission matches the JSON
-// Schema of the form its step template names.
+// Package payloadschema provides a payload schema validation extension: a
+// PRE_RESUME check that a task step submission matches the JSON Schema of the
+// form its step template names.
 //
 // The trader app already validates every form in the browser, with JSON Forms'
 // Ajv instance. This extension applies the same schema on the server, so a call
@@ -22,8 +22,8 @@ import (
 // trader app's Ajv instance (JSON Forms' createAjv, with ajv-formats in its
 // default "full" mode) reads it. It compiles afresh on every call, as the
 // other artifact templates are parsed on every use, so an edited form applies
-// at once.
-func compile(schema []byte) (*jsonschema.Schema, error) {
+// at once. vocabularies are applied beside the forms' own.
+func compile(schema []byte, vocabularies ...*jsonschema.Vocabulary) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
 	if err != nil {
 		return nil, fmt.Errorf("payload schema: parse schema: %w", err)
@@ -44,6 +44,9 @@ func compile(schema []byte) (*jsonschema.Schema, error) {
 	c.RegisterVocabulary(ajvDateLimit)
 	// The trader app's file control reads x-file; neither library does.
 	c.RegisterVocabulary(xFileRules)
+	for _, v := range vocabularies {
+		c.RegisterVocabulary(v)
+	}
 	c.AssertVocabs()
 
 	const location = "form.json"
