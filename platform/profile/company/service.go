@@ -35,11 +35,13 @@ type Service interface {
 	// Returns ErrCompanyNotFound if the company does not exist.
 	UpdateCompany(ctx context.Context, id string, data map[string]any) error
 
-	// UpdateCompanyFields updates the mutable core fields (Name, OUHandle, Roles) of a company
-	// record. Only fields set (non-nil) in fields are changed; the rest are left untouched. Roles
-	// replace the company's roles as a whole; a blank role is refused.
-	// Returns ErrCompanyNotFound if the company does not exist, or ErrOUHandleConflict if the
-	// requested OUHandle is already used by another company.
+	// UpdateCompanyFields updates the mutable fields (Name, OUHandle, Roles, Data) of a company
+	// record in one step. Only fields set (non-nil) in fields are changed; the rest are left
+	// untouched. Name and OUHandle are trimmed. Roles replace the company's roles as a whole,
+	// and Data its data.
+	// Returns ErrInvalidCompanyData for a blank Name or OUHandle or Data that is not a JSON
+	// object, ErrBlankRole for a blank role, ErrCompanyNotFound if the company does not exist,
+	// or ErrOUHandleConflict if the requested OUHandle is already used by another company.
 	UpdateCompanyFields(ctx context.Context, id string, fields CompanyFieldsUpdate) error
 
 	// ReplaceCompanyData replaces the company's entire Data field with the given JSON document.
@@ -50,15 +52,18 @@ type Service interface {
 	// UpsertCompany creates the company record if its ID does not exist, or replaces Name,
 	// OUHandle, Roles, Data, and UpdatedAt if it does, in one atomic step that concurrent
 	// callers can run safely, e.g. declarative bulk loading. Returns
-	// ErrOUHandleConflict if OUHandle collides with a different company's existing OUHandle.
-	// record's CreatedAt and UpdatedAt are set from the record stored.
+	// ErrOUHandleConflict if OUHandle collides with a different company's existing OUHandle,
+	// ErrInvalidCompanyID for an empty ID, and ErrInvalidCompanyData for an empty name or data
+	// that is not a JSON object. record's CreatedAt and UpdatedAt are set from the record stored.
 	UpsertCompany(ctx context.Context, record *Record) error
 
 	// Health checks if the service can reach its store.
 	Health(ctx context.Context) error
 
 	// CreateCompany creates a new company record. record's CreatedAt and UpdatedAt are set
-	// from the record stored.
+	// from the record stored. Returns ErrInvalidCompanyID for an empty ID,
+	// ErrInvalidCompanyData for an empty name or data that is not a JSON object, and
+	// ErrCompanyConflict if another company has its ID or OUHandle.
 	CreateCompany(ctx context.Context, record *Record) error
 }
 
@@ -138,7 +143,8 @@ func (s *service) UpdateCompany(ctx context.Context, id string, data map[string]
 
 // logWrite logs err unless it is nil or one of the errors a caller acts on, and returns it.
 func logWrite(err error, msg, id string) error {
-	if err != nil && !errors.Is(err, ErrCompanyNotFound) && !errors.Is(err, ErrOUHandleConflict) {
+	if err != nil && !errors.Is(err, ErrCompanyNotFound) && !errors.Is(err, ErrOUHandleConflict) &&
+		!errors.Is(err, ErrCompanyConflict) {
 		slog.Error(msg, "id", id, "error", err)
 	}
 	return err
@@ -148,24 +154,46 @@ func (s *service) UpdateCompanyFields(ctx context.Context, id string, fields Com
 	if id == "" {
 		return ErrInvalidCompanyID
 	}
-	if fields.Name != nil && strings.TrimSpace(*fields.Name) == "" {
-		return fmt.Errorf("company name cannot be empty")
+	var err error
+	if fields.Name, err = trimmedField(fields.Name, "name", maxNameLength); err != nil {
+		return err
 	}
-	if fields.OUHandle != nil && strings.TrimSpace(*fields.OUHandle) == "" {
-		return fmt.Errorf("ou_handle cannot be empty")
+	if fields.OUHandle, err = trimmedField(fields.OUHandle, "ou_handle", maxOUHandleLength); err != nil {
+		return err
+	}
+	if fields.Data != nil {
+		if err = checkData(fields.Data); err != nil {
+			return err
+		}
 	}
 	if fields.Roles != nil {
-		roles, err := normalizeRoles(*fields.Roles)
-		if err != nil {
-			return err
+		roles, rolesErr := normalizeRoles(*fields.Roles)
+		if rolesErr != nil {
+			return rolesErr
 		}
 		normalized := []string(roles)
 		fields.Roles = &normalized
 	}
-	if fields.Name == nil && fields.OUHandle == nil && fields.Roles == nil {
+	if fields.Name == nil && fields.OUHandle == nil && fields.Roles == nil && fields.Data == nil {
 		return nil
 	}
 	return logWrite(s.store.UpdateFields(ctx, id, fields), "failed to update company fields", id)
+}
+
+// trimmedField returns value trimmed, or nil when value is nil. It refuses, with
+// ErrInvalidCompanyData naming the field, a value that is blank or that checkText refuses.
+func trimmedField(value *string, name string, maxLen int) (*string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: %s cannot be empty", ErrInvalidCompanyData, name)
+	}
+	if err := checkText(name, trimmed, maxLen); err != nil {
+		return nil, err
+	}
+	return &trimmed, nil
 }
 
 func (s *service) ReplaceCompanyData(ctx context.Context, id string, data json.RawMessage) error {
@@ -175,8 +203,7 @@ func (s *service) ReplaceCompanyData(ctx context.Context, id string, data json.R
 	if len(data) == 0 {
 		data = json.RawMessage("{}")
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil || object == nil {
+	if checkData(data) != nil {
 		return fmt.Errorf("company data must be a valid JSON object")
 	}
 	return logWrite(s.store.ReplaceData(ctx, id, data), "failed to replace company data", id)
@@ -190,20 +217,34 @@ func (s *service) Health(ctx context.Context) error {
 	return nil
 }
 
-// prepareWrite validates record for an insert or upsert and fills its defaults: OUHandle is
-// the ID when empty, Data is {} when empty, and Roles are normalized.
+// prepareWrite validates record for an insert or upsert and fills its defaults: ID and Name
+// are trimmed, OUHandle is the ID when empty, Data is {} when empty, and Roles are normalized.
+// It returns ErrInvalidCompanyID for an empty ID, and ErrInvalidCompanyData for an empty name
+// or data that is not a JSON object.
 func prepareWrite(record *Record) error {
+	record.ID = strings.TrimSpace(record.ID)
+	record.Name = strings.TrimSpace(record.Name)
 	if record.ID == "" {
 		return ErrInvalidCompanyID
 	}
 	if record.Name == "" {
-		return fmt.Errorf("company name is required")
+		return fmt.Errorf("%w: company name is required", ErrInvalidCompanyData)
 	}
 	if record.OUHandle == "" {
 		record.OUHandle = record.ID
 	}
 	if len(record.Data) == 0 {
 		record.Data = json.RawMessage("{}")
+	}
+	for _, err := range []error{
+		checkText("id", record.ID, maxIDLength),
+		checkText("name", record.Name, maxNameLength),
+		checkText("ou_handle", record.OUHandle, maxOUHandleLength),
+		checkData(record.Data),
+	} {
+		if err != nil {
+			return err
+		}
 	}
 	roles, err := normalizeRoles(record.Roles)
 	if err != nil {

@@ -177,6 +177,10 @@ func (s *postgresStore) UpdateFields(ctx context.Context, id string, fields Comp
 		}
 		set("roles", roles)
 	}
+	if fields.Data != nil {
+		args = append(args, string(fields.Data))
+		sets = append(sets, fmt.Sprintf("data = $%d::jsonb", len(args)))
+	}
 	if len(sets) == 0 {
 		return nil
 	}
@@ -221,9 +225,13 @@ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, ou_handle = EXCLUDED.ou_han
 const returningTimes = `
 RETURNING created_at, updated_at`
 
-// Insert adds record and sets its timestamps from the row.
+// Insert adds record and sets its timestamps from the row. It returns ErrCompanyConflict when
+// another company has the ID or OU handle.
 func (s *postgresStore) Insert(ctx context.Context, record *Record) error {
 	if err := s.write(ctx, insertCompany+returningTimes, record); err != nil {
+		if isUniqueViolation(err) {
+			return ErrCompanyConflict
+		}
 		return fmt.Errorf("database insert failed: %w", err)
 	}
 	return nil
