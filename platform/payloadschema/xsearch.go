@@ -13,9 +13,17 @@ import (
 	"golang.org/x/text/message"
 )
 
-// SearchValidator reports whether a search service offers value to a field
-// with the given x-search params. An error means it couldn't tell.
-type SearchValidator func(ctx context.Context, params map[string]any, value string) (bool, error)
+// SearchQuery asks a search service whether it offers Value to a field with
+// the x-search Params given, on a task of manifest version ManifestVersion.
+type SearchQuery struct {
+	ManifestVersion int
+	Params          map[string]any
+	Value           string
+}
+
+// SearchValidator reports whether a search service offers the value q asks
+// about. An error means it couldn't tell.
+type SearchValidator func(ctx context.Context, q SearchQuery) (bool, error)
 
 // SearchValidators holds the SearchValidator of each search service, by the
 // name x-search.service gives it.
@@ -24,9 +32,10 @@ type SearchValidators map[string]SearchValidator
 // searchCheck checks the search fields of one submission, keeping the first
 // lookup that failed.
 type searchCheck struct {
-	ctx        context.Context
-	validators SearchValidators
-	err        error
+	ctx             context.Context
+	manifestVersion int
+	validators      SearchValidators
+	err             error
 }
 
 // vocabulary returns the x-search keyword: on a field of type "string", or of
@@ -66,7 +75,7 @@ func (x *xSearch) Validate(ctx *jsonschema.ValidatorContext, v any) {
 			ctx.AddError(&xSearchKind{service: x.service})
 		}
 	case map[string]any:
-		if value, ok := v["value"].(string); ok && !x.offered(value) {
+		if value, ok := v["value"].(string); !ok || !x.offered(value) {
 			ctx.AddErr(&jsonschema.ValidationError{
 				InstanceLocation: append(slices.Clone(ctx.ValueLocation()), "value"),
 				ErrorKind:        &xSearchKind{service: x.service},
@@ -78,7 +87,7 @@ func (x *xSearch) Validate(ctx *jsonschema.ValidatorContext, v any) {
 // offered reports whether the service offers value. A failed lookup passes
 // here, and is kept for Execute to report.
 func (x *xSearch) offered(value string) bool {
-	ok, err := x.validate(x.check.ctx, x.params, value)
+	ok, err := x.validate(x.check.ctx, SearchQuery{ManifestVersion: x.check.manifestVersion, Params: x.params, Value: value})
 	if err != nil {
 		if x.check.err == nil {
 			x.check.err = fmt.Errorf("x-search service %q: %w", x.service, err)

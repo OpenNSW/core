@@ -19,12 +19,12 @@ type lists struct {
 	err  error
 }
 
-func (l *lists) validate(_ context.Context, params map[string]any, value string) (bool, error) {
+func (l *lists) validate(_ context.Context, q SearchQuery) (bool, error) {
 	if l.err != nil {
 		return false, l.err
 	}
-	id, _ := params["id"].(string)
-	return slices.Contains(l.byID[id], value), nil
+	id, _ := q.Params["id"].(string)
+	return slices.Contains(l.byID[id], q.Value), nil
 }
 
 func colourLists() *lists {
@@ -61,13 +61,12 @@ func TestExtension_Execute_XSearch(t *testing.T) {
 			want: []Violation{{"/colours/1", notOffered}}},
 		{name: "an object's value", payload: `{"size": {"value": "huge", "label": "Small"}}`,
 			want: []Violation{{"/size/value", notOffered}}},
-		{name: "an object without a value", payload: `{"size": {"label": "Small"}}`},
+		{name: "an object without a value", payload: `{"size": {"label": "Small"}}`,
+			want: []Violation{{"/size/value", notOffered}}},
 		{name: "a value of another type", payload: `{"colour": 5}`,
 			want: []Violation{{"/colour", "got number, want string"}}},
 		{name: "schemas the search control doesn't render", payload: `{"tags": ["pink"], "note": "pink", "free": "pink"}`},
-		{name: "a draft's values the service offers", draft: true, payload: `{"colour": "red", "size": 5}`},
-		{name: "a draft's value the service doesn't offer", draft: true, payload: `{"colour": "pink", "size": 5}`,
-			want: []Violation{{"/colour", notOffered}}},
+		{name: "a draft", draft: true, payload: `{"colour": "pink", "size": {"label": "Small"}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -95,21 +94,22 @@ func TestExtension_Execute_XSearch(t *testing.T) {
 	}
 }
 
-// A validator is asked with the request's context and the field's params.
-func TestExtension_Execute_XSearchAsksWithContextAndParams(t *testing.T) {
+// A validator is asked with the request's context, the task's manifest
+// version and the field's params.
+func TestExtension_Execute_XSearchQuery(t *testing.T) {
 	type key struct{}
 	ctx := context.WithValue(context.Background(), key{}, "request")
 	var asked []any
-	validators := SearchValidators{"lists": func(ctx context.Context, params map[string]any, value string) (bool, error) {
-		asked = append(asked, ctx.Value(key{}), params["id"], value)
+	validators := SearchValidators{"lists": func(ctx context.Context, q SearchQuery) (bool, error) {
+		asked = append(asked, ctx.Value(key{}), q.ManifestVersion, q.Params["id"], q.Value)
 		return true, nil
 	}}
 	ext := NewExtension(fakeForms{"form": searchForm}.form, namespace("form"), validators)
 
-	if err := ext.Execute(ctx, &store.TaskRecord{}, decode(t, `{"size": {"value": "small"}}`), naming("form")); err != nil {
+	if err := ext.Execute(ctx, &store.TaskRecord{ManifestVersion: 3}, decode(t, `{"size": {"value": "small"}}`), naming("form")); err != nil {
 		t.Fatalf("Execute() = %v; want nil", err)
 	}
-	if want := []any{"request", "sizes", "small"}; !slices.Equal(asked, want) {
+	if want := []any{"request", 3, "sizes", "small"}; !slices.Equal(asked, want) {
 		t.Errorf("asked with %v; want %v", asked, want)
 	}
 }
@@ -131,10 +131,8 @@ func TestExtension_Execute_XSearchSkipsReadOnly(t *testing.T) {
 	ext := NewExtension(fakeForms{"form": form}.form, namespace("form"), SearchValidators{"lists": colourLists().validate})
 
 	payload := decode(t, stored)
-	for _, ctx := range []context.Context{context.Background(), WithDraft(context.Background())} {
-		if err := ext.Execute(ctx, record, payload, naming("form")); err != nil {
-			t.Fatalf("draft %v: Execute() = %v; want nil", IsDraft(ctx), err)
-		}
+	if err := ext.Execute(context.Background(), record, payload, naming("form")); err != nil {
+		t.Fatalf("Execute() = %v; want nil", err)
 	}
 	payload["other"] = "pink"
 	err := ext.Execute(context.Background(), record, payload, naming("form"))
@@ -147,8 +145,8 @@ func TestExtension_Execute_XSearchSkipsReadOnly(t *testing.T) {
 	}
 }
 
-// A submission whose search fields can't be checked, a draft too, fails as the
-// server's error, not an invalid payload.
+// A submission whose search fields can't be checked fails as the server's
+// error, not an invalid payload. A draft isn't checked, so it doesn't fail.
 func TestExtension_Execute_XSearchCantCheck(t *testing.T) {
 	unavailable := errors.New("lists unavailable")
 	tests := []struct {
@@ -166,11 +164,13 @@ func TestExtension_Execute_XSearchCantCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ext := NewExtension(fakeForms{"form": searchForm}.form, namespace("form"), tt.validators)
-			for _, ctx := range []context.Context{context.Background(), WithDraft(context.Background())} {
-				err := ext.Execute(ctx, &store.TaskRecord{}, decode(t, tt.payload), naming("form"))
-				if err == nil || errors.Is(err, ErrInvalidPayload) || (tt.want != nil && !errors.Is(err, tt.want)) {
-					t.Fatalf("draft %v: Execute() = %v; want an error matching %v, not ErrInvalidPayload", IsDraft(ctx), err, tt.want)
-				}
+
+			err := ext.Execute(context.Background(), &store.TaskRecord{}, decode(t, tt.payload), naming("form"))
+			if err == nil || errors.Is(err, ErrInvalidPayload) || (tt.want != nil && !errors.Is(err, tt.want)) {
+				t.Fatalf("Execute() = %v; want an error matching %v, not ErrInvalidPayload", err, tt.want)
+			}
+			if err := ext.Execute(WithDraft(context.Background()), &store.TaskRecord{}, decode(t, tt.payload), naming("form")); err != nil {
+				t.Errorf("draft Execute() = %v; want nil", err)
 			}
 		})
 	}

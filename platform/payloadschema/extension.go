@@ -62,8 +62,16 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 	if err != nil {
 		return err
 	}
-	search := &searchCheck{ctx: ctx, validators: e.searchValidators}
-	compiled, err := compile(f.Schema, search.vocabulary())
+	// A draft may be incomplete, so it is not held to the form's rules, its
+	// search fields' among them. It is held to the read-only ones, since it
+	// overwrites the values they compare against.
+	var search *searchCheck
+	var vocabularies []*jsonschema.Vocabulary
+	if !IsDraft(ctx) {
+		search = &searchCheck{ctx: ctx, manifestVersion: record.ManifestVersion, validators: e.searchValidators}
+		vocabularies = append(vocabularies, search.vocabulary())
+	}
+	compiled, err := compile(f.Schema, vocabularies...)
 	if err != nil {
 		return fmt.Errorf("payload schema: form %q: %w", formID, err)
 	}
@@ -74,19 +82,20 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 
 	data := formData(payload)
 	var found []Violation
-	err = compiled.Validate(data)
-	if search.err != nil {
-		return fmt.Errorf("payload schema: step template %q: %w", record.ActiveTaskTemplateID, search.err)
-	}
-	if err != nil {
-		var invalid *jsonschema.ValidationError
-		if !errors.As(err, &invalid) {
-			return fmt.Errorf("payload schema: validate submission for step template %q: %w", record.ActiveTaskTemplateID, err)
+	if search != nil {
+		err := compiled.Validate(data)
+		if search.err != nil {
+			return fmt.Errorf("payload schema: step template %q: %w", record.ActiveTaskTemplateID, search.err)
 		}
-		draft := IsDraft(ctx)
-		readOnlyAt := func(location []string) bool { return readOnly.readOnlyAt(data, location) }
-		if keepFailures(invalid, func(failure *jsonschema.ValidationError) bool { return counts(failure, draft, readOnlyAt) }) {
-			found = append(found, violations(invalid)...)
+		if err != nil {
+			var invalid *jsonschema.ValidationError
+			if !errors.As(err, &invalid) {
+				return fmt.Errorf("payload schema: validate submission for step template %q: %w", record.ActiveTaskTemplateID, err)
+			}
+			readOnlyAt := func(location []string) bool { return readOnly.readOnlyAt(data, location) }
+			if dropReadOnly(invalid, readOnlyAt) {
+				found = append(found, violations(invalid)...)
+			}
 		}
 	}
 	if readOnly.root != nil {
@@ -155,31 +164,22 @@ func (e *Extension) formNamed(ctx context.Context, formID string) (form, error) 
 	return f, nil
 }
 
-// counts reports whether failure counts against the submission. A draft may be
-// incomplete, so only its search fields' values are judged; it is held to the
-// read-only rules too, since it overwrites the values they compare against.
-// The read-only check holds read-only values to what the step stored, and they
-// came in through another form, so this form's x-file and x-search don't judge
-// them.
-func counts(failure *jsonschema.ValidationError, draft bool, readOnlyAt func(location []string) bool) bool {
-	switch failure.ErrorKind.(type) {
-	case *xSearchKind:
-		return !readOnlyAt(failure.InstanceLocation)
-	case *xFileKind:
-		return !draft && !readOnlyAt(failure.InstanceLocation)
-	}
-	return !draft
-}
-
-// keepFailures removes from err, in place, the failures keep rejects, and
-// reports whether any failure is left.
-func keepFailures(err *jsonschema.ValidationError, keep func(failure *jsonschema.ValidationError) bool) bool {
+// dropReadOnly removes from err, in place, the x-file and x-search failures of
+// values readOnly reports server-owned, and reports whether any failure is
+// left. The read-only check holds those values to what the step stored, and
+// they came in through another form, under its rules, so this form's x-file
+// and x-search have nothing to judge there.
+func dropReadOnly(err *jsonschema.ValidationError, readOnly func(location []string) bool) bool {
 	if len(err.Causes) == 0 {
-		return keep(err)
+		switch err.ErrorKind.(type) {
+		case *xFileKind, *xSearchKind:
+			return !readOnly(err.InstanceLocation)
+		}
+		return true
 	}
 	kept := err.Causes[:0]
 	for _, cause := range err.Causes {
-		if keepFailures(cause, keep) {
+		if dropReadOnly(cause, readOnly) {
 			kept = append(kept, cause)
 		}
 	}
