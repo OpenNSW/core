@@ -48,8 +48,7 @@ func (g *graphInterpreter) handleSignalingNode(ctx workflow.Context, nodeInfo *N
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("SIGNALING node %s: unknown signaling type %q", node.ID, cfg.Type))
 	}
 
-	nodeInfo.Status = NodeStatusCompleted
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 
 	return g.transitionTo(ctx, outEdges[0])
 }

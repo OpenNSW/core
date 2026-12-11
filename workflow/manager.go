@@ -146,6 +146,7 @@ type NodeInfo struct {
 	// run of it; see ActivationID for a run.
 	ID             string      `json:"id"`
 	CreatedAt      time.Time   `json:"createdAt"`                  // Timestamp of node creation
+	StartedAt      time.Time   `json:"startedAt,omitempty"`        // Timestamp when the current run of this node started
 	UpdatedAt      time.Time   `json:"updatedAt"`                  // Timestamp of last node update
 	Type           NodeType    `json:"type"`                       // Type of the node.
 	GatewayType    GatewayType `json:"gateway_type,omitempty"`     // See Gateway Types constants
@@ -362,6 +363,7 @@ type temporalManagerImpl struct {
 	namespace      string
 	taskQueue      string
 	activities     *Activities
+	observer       LifecycleObserver
 }
 
 // NewTemporalManager creates a new instance of TemporalManager.
@@ -372,7 +374,9 @@ func NewTemporalManager(
 	namespace string,
 	taskQueue string,
 	taskHandler TaskActivationHandler,
-	completionHandler WorkflowCompletionHandler) TemporalManager {
+	completionHandler WorkflowCompletionHandler,
+	opts ...ManagerOption,
+) TemporalManager {
 	if strings.TrimSpace(namespace) == "" {
 		panic("namespace must not be empty")
 	}
@@ -385,10 +389,15 @@ func NewTemporalManager(
 		namespace:      namespace,
 		taskQueue:      taskQueue,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(m)
+		}
+	}
 
 	w := worker.New(c, taskQueue, worker.Options{})
 
-	w.RegisterWorkflowWithOptions(GraphInterpreterWorkflow, workflow.RegisterOptions{Name: "GraphInterpreterWorkflow"})
+	w.RegisterWorkflowWithOptions(m.runWorkflow, workflow.RegisterOptions{Name: "GraphInterpreterWorkflow"})
 
 	acts := &Activities{
 		ExecuteTaskActivityHandler:       taskHandler,
@@ -403,6 +412,10 @@ func NewTemporalManager(
 	m.activities = acts
 	slog.Info("temporal manager initialized", "namespace", namespace, "task_queue", taskQueue)
 	return m
+}
+
+func (m *temporalManagerImpl) runWorkflow(ctx workflow.Context, def WorkflowDefinition, initialWorkflowVariables map[string]any) (*WorkflowInstance, error) {
+	return runGraphInterpreter(ctx, def, initialWorkflowVariables, m.observer)
 }
 
 func (m *temporalManagerImpl) RegisterDefinitionHandler(handler DefinitionHandler) {

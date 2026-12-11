@@ -82,8 +82,7 @@ func (g *graphInterpreter) handleSplitTaskNode(ctx workflow.Context, nodeInfo *N
 		return err
 	}
 
-	nodeInfo.Status = NodeStatusCompleted
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 
 	if len(outEdges) > 0 {
 		return g.transitionTo(ctx, outEdges[0])

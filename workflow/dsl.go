@@ -208,6 +208,13 @@ type WorkflowDefinition struct {
 	// Edges defines the directed connections between nodes, including
 	// any conditional logic required for branching.
 	Edges []Edge `json:"edges"`
+
+	// InlineSubgraphRootID is set internally by extractSubGraph for child workflows
+	// extracted from BATCH_SPLIT or PARALLEL_SPLIT gateways. It carries the owning
+	// workflow definition's ID so lifecycle observers can distinguish synthetic inline
+	// branches from standalone or SPLIT_TASK child workflows while preserving the real
+	// DefinitionID for nodes inside the branch.
+	InlineSubgraphRootID string `json:"inline_subgraph_root_id,omitempty"`
 }
 
 // BatchGatewayConfig configures item-level partitioning for a BATCH_SPLIT gateway node.
@@ -307,6 +314,17 @@ type ParallelJoinConfig struct {
 // VarScopePath is the workflow variable key holding the hierarchical scope path string
 // for batch gateway nesting (e.g. "root/gw_type/lab/gw_result/fail").
 const VarScopePath = "_scope_path"
+
+// Synthetic node IDs inserted by extractSubGraph to wrap inline sub-graphs
+// executed by BATCH_SPLIT and PARALLEL_SPLIT gateways.
+const (
+	InlineSubgraphStartNodeID = "_batch_start"
+	InlineSubgraphEndNodeID   = "_batch_end"
+
+	inlineSubgraphIDSep         = "_batch_"
+	inlineSubgraphStartEdgeID   = "_batch_e_start"
+	inlineSubgraphEndEdgeSuffix = "_to_end"
+)
 
 // Default values for BatchGatewayConfig / BatchJoinConfig fields.
 const (
