@@ -244,6 +244,15 @@ func (p *Provider) Transport(base http.RoundTripper) http.RoundTripper {
 	)
 }
 
+// MeterProvider returns the configured OpenTelemetry meter provider, or a
+// no-op provider when metrics export is off or p is nil.
+func (p *Provider) MeterProvider() metric.MeterProvider {
+	if p == nil || p.mp == nil {
+		return metricnoop.NewMeterProvider()
+	}
+	return p.mp
+}
+
 // SlogHandler returns an slog handler that exports records over OTLP, or nil
 // when export is off.
 func (p *Provider) SlogHandler() slog.Handler {

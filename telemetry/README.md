@@ -188,6 +188,19 @@ handler := tel.Handler("my-service",
 `Handler(…, mux)` tags the route itself. Outside a `Handler`, `Routes` just
 calls the mux.
 
+### Metrics: MeterProvider, runtime, and database pool stats
+
+- `MeterProvider()` returns the configured `metric.MeterProvider` (or a no-op
+  provider when metrics export is off), so callers can pass it to metric
+  adapters without relying on OTel globals.
+- `StartRuntimeMetrics()` registers standard Go runtime metrics (goroutines,
+  heap memory, GC) on `Provider`'s meter provider.
+- `RegisterDBStats(db, poolName)` registers observable metrics for a
+  `*sql.DB` pool (`db.client.connection.count`, `db.client.connection.max`,
+  `db.client.connection.wait_count`, `db.client.connection.wait_duration`,
+  `db.client.connection.closed`) tagged with `db.client.connection.pool.name`.
+  Call the returned unregister function before closing `db`.
+
 ### Log export
 
 When logs are exported, `SlogHandler` returns an `slog.Handler` that sends records
