@@ -26,7 +26,8 @@ const adminParkNotificationTimeout = 30 * time.Second
 // must propagate all the way up to GraphInterpreterWorkflow and fail the workflow without
 // being caught and re-parked again by every ancestor node along the transitionTo call chain.
 type terminalAdminError struct {
-	err error
+	err     error
+	aborted bool
 }
 
 func (e *terminalAdminError) Error() string { return e.err.Error() }
@@ -49,6 +50,17 @@ func isTerminalAdminError(err error) bool {
 	var terminal *terminalAdminError
 	if errors.As(err, &terminal) {
 		return true
+	}
+	var appErr *temporal.ApplicationError
+	return errors.As(err, &appErr) && appErr.Type() == terminalAdminErrorType
+}
+
+// isAdminAborted reports whether err represents an explicit AdminActionAbort rather than
+// a workflow cancellation while waiting for admin resolution.
+func isAdminAborted(err error) bool {
+	var terminal *terminalAdminError
+	if errors.As(err, &terminal) {
+		return terminal.aborted
 	}
 	var appErr *temporal.ApplicationError
 	return errors.As(err, &appErr) && appErr.Type() == terminalAdminErrorType
@@ -141,14 +153,22 @@ func (g *graphInterpreter) startAdminResolutionDispatcher(ctx workflow.Context) 
 }
 
 // awaitAdminResolution blocks the calling coroutine until an AdminResolutionSignal
-// arrives for activationID.
+// arrives for activationID or the workflow context is canceled.
 func (g *graphInterpreter) awaitAdminResolution(ctx workflow.Context, activationID string) (AdminResolutionSignal, error) {
 	future, settable := workflow.NewFuture(ctx)
 	g.pendingAdminResolutions[activationID] = settable
 	defer delete(g.pendingAdminResolutions, activationID)
 
 	var sig AdminResolutionSignal
-	err := future.Get(ctx, &sig)
+	var err error
+	selector := workflow.NewSelector(ctx)
+	selector.AddFuture(future, func(f workflow.Future) {
+		err = f.Get(ctx, &sig)
+	})
+	selector.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {
+		err = ctx.Err()
+	})
+	selector.Select(ctx)
 	return sig, err
 }
 
@@ -167,27 +187,53 @@ func parkedErrorMessage(cause error, cachedTaskResult map[string]any) string {
 // Instead of failing the workflow, it marks the node NodeStatusAwaitingAdmin and blocks
 // (only this node's execution path — sibling parallel branches are unaffected) until an
 // admin resolves it via AdminResolutionSignal.
+func (g *graphInterpreter) emitAdminResolved(ctx workflow.Context, nodeInfo *NodeInfo, outcome string, parkedAt time.Time) {
+	var dur time.Duration
+	if !parkedAt.IsZero() {
+		dur = workflow.Now(ctx).Sub(parkedAt)
+	}
+	g.emit(ctx, LifecycleEvent{
+		Kind:           EventNodeAdminResolved,
+		NodeID:         nodeInfo.ID,
+		NodeType:       nodeInfo.Type,
+		GatewayType:    nodeInfo.GatewayType,
+		TaskTemplateID: nodeInfo.TaskTemplateID,
+		Outcome:        outcome,
+		ParkCategory:   nodeInfo.ParkCategory,
+		Duration:       dur,
+		ActivationID:   nodeInfo.ActivationID,
+		Seq:            nodeInfo.Seq,
+	})
+}
+
 func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *NodeInfo, node *Node, outEdges []Edge, cause error) error {
+	var parkedAt time.Time
+	parked := false
 	for {
+		now := workflow.Now(ctx)
 		nodeInfo.Status = NodeStatusAwaitingAdmin
 		nodeInfo.LastError = parkedErrorMessage(cause, nodeInfo.CachedTaskResult)
 		nodeInfo.ParkCategory = categoryOf(cause)
 		nodeInfo.InputMapping = maps.Clone(node.InputMapping)
 		nodeInfo.OutputMapping = maps.Clone(node.OutputMapping)
-		nodeInfo.UpdatedAt = workflow.Now(ctx)
+		nodeInfo.UpdatedAt = now
 		g.instance.AuditTrail = append(g.instance.AuditTrail,
 			fmt.Sprintf("node %s parked for admin intervention: %s", node.ID, nodeInfo.LastError))
 
-		g.emit(ctx, LifecycleEvent{
-			Kind:           EventNodeParked,
-			NodeID:         node.ID,
-			NodeType:       node.Type,
-			GatewayType:    node.GatewayType,
-			TaskTemplateID: node.TaskTemplateID,
-			ParkCategory:   nodeInfo.ParkCategory,
-			ActivationID:   nodeInfo.ActivationID,
-			Seq:            nodeInfo.Seq,
-		})
+		if !parked {
+			parkedAt = now
+			parked = true
+			g.emit(ctx, LifecycleEvent{
+				Kind:           EventNodeParked,
+				NodeID:         nodeInfo.ID,
+				NodeType:       nodeInfo.Type,
+				GatewayType:    nodeInfo.GatewayType,
+				TaskTemplateID: nodeInfo.TaskTemplateID,
+				ParkCategory:   nodeInfo.ParkCategory,
+				ActivationID:   nodeInfo.ActivationID,
+				Seq:            nodeInfo.Seq,
+			})
+		}
 
 		notified := g.notifyAdminPark(ctx, node, nodeInfo)
 
@@ -209,19 +255,9 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 
 		switch sig.Action {
 		case AdminActionAbort:
-			g.emit(ctx, LifecycleEvent{
-				Kind:           EventNodeAdminResolved,
-				NodeID:         node.ID,
-				NodeType:       node.Type,
-				GatewayType:    node.GatewayType,
-				TaskTemplateID: node.TaskTemplateID,
-				Outcome:        OutcomeAborted,
-				ParkCategory:   nodeInfo.ParkCategory,
-				ActivationID:   nodeInfo.ActivationID,
-				Seq:            nodeInfo.Seq,
-			})
+			g.emitAdminResolved(ctx, nodeInfo, OutcomeAborted, parkedAt)
 			nodeInfo.Status = NodeStatusFailed
-			return &terminalAdminError{err: cause}
+			return &terminalAdminError{err: cause, aborted: true}
 
 		case AdminActionComplete:
 			// GATEWAY nodes route to one of several outEdges based on conditions (or fan
@@ -233,31 +269,11 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 				workflow.GetLogger(ctx).Warn("complete is not supported for GATEWAY nodes; use Retry after correcting variables, or Abort", "node_id", node.ID)
 				continue
 			}
-			g.emit(ctx, LifecycleEvent{
-				Kind:           EventNodeAdminResolved,
-				NodeID:         node.ID,
-				NodeType:       node.Type,
-				GatewayType:    node.GatewayType,
-				TaskTemplateID: node.TaskTemplateID,
-				Outcome:        OutcomeAdminCompleted,
-				ParkCategory:   nodeInfo.ParkCategory,
-				ActivationID:   nodeInfo.ActivationID,
-				Seq:            nodeInfo.Seq,
-			})
+			g.emitAdminResolved(ctx, nodeInfo, OutcomeAdminCompleted, parkedAt)
 			return g.completeParkedNode(ctx, nodeInfo, outEdges, sig.WorkflowVariablesPatch)
 
 		case AdminActionRetry:
-			g.emit(ctx, LifecycleEvent{
-				Kind:           EventNodeAdminResolved,
-				NodeID:         node.ID,
-				NodeType:       node.Type,
-				GatewayType:    node.GatewayType,
-				TaskTemplateID: node.TaskTemplateID,
-				Outcome:        OutcomeRetried,
-				ParkCategory:   nodeInfo.ParkCategory,
-				ActivationID:   nodeInfo.ActivationID,
-				Seq:            nodeInfo.Seq,
-			})
+			g.emitAdminResolved(ctx, nodeInfo, OutcomeRetried, parkedAt)
 			applyVariablesPatch(g.instance.WorkflowVariables, sig.WorkflowVariablesPatch)
 			nodeInfo.Status = NodeStatusRunning
 			nodeInfo.LastError = ""
@@ -277,13 +293,14 @@ func (g *graphInterpreter) parkNodeForAdmin(ctx workflow.Context, nodeInfo *Node
 			if retryErr == nil {
 				return nil
 			}
-			if isTerminalAdminError(retryErr) {
-				// The retry succeeded and transitioned onward; this error came from a
-				// downstream node that already went through (and gave up on) its own
-				// admin resolution. Propagate as-is rather than parking this node again.
+			if ctx.Err() != nil || isTerminalAdminError(retryErr) {
+				// The workflow was canceled, or the retry succeeded and transitioned onward to
+				// a downstream node that already went through (and gave up on) its own admin
+				// resolution. Propagate as-is rather than parking this node again.
 				return retryErr
 			}
 			cause = retryErr
+			parked = false
 			continue
 
 		default:
@@ -367,17 +384,10 @@ func (g *graphInterpreter) completeParkedNode(ctx workflow.Context, nodeInfo *No
 	nodeInfo.InputMapping = nil
 	nodeInfo.OutputMapping = nil
 	nodeInfo.CachedTaskResult = nil
-	now := g.markNodeCompleted(ctx, nodeInfo, OutcomeAdminCompleted)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeAdminCompleted)
 	if nodeInfo.Type == NodeTypeEnd {
-		g.emit(ctx, LifecycleEvent{
-			Kind:         EventWorkflowCompleted,
-			NodeID:       nodeInfo.ID,
-			NodeType:     NodeTypeEnd,
-			Outcome:      OutcomeAdminCompleted,
-			Duration:     now.Sub(g.startedAt),
-			ActivationID: nodeInfo.ActivationID,
-			Seq:          nodeInfo.Seq,
-		})
+		g.completedEndNode = nodeInfo
+		g.completedEndOutcome = OutcomeAdminCompleted
 	}
 	if len(outEdges) > 0 {
 		return g.transitionTo(ctx, outEdges[0])

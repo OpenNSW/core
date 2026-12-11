@@ -123,17 +123,32 @@ func TestLifecycleObserver_TopLevelWithMultipleEndNodes(t *testing.T) {
 			require.Equal(t, tc.wantEndNode, completed[0].NodeID)
 			require.Equal(t, OutcomeCompleted, completed[0].Outcome)
 
-			// Task node completed with TaskTemplateID
-			var sawReview bool
-			for _, ev := range rec.byKind(EventNodeCompleted) {
+			// Task node started and completed with matching ActivationID/Seq and TaskTemplateID
+			var startedReview, completedReview *LifecycleEvent
+			for _, ev := range rec.byKind(EventNodeStarted) {
 				if ev.NodeID == "review" {
-					sawReview = true
-					require.Equal(t, NodeTypeTask, ev.NodeType)
-					require.Equal(t, "document_review", ev.TaskTemplateID)
-					require.Equal(t, OutcomeCompleted, ev.Outcome)
+					evCopy := ev
+					startedReview = &evCopy
 				}
 			}
-			require.True(t, sawReview, "expected EventNodeCompleted for review task node")
+			require.NotNil(t, startedReview, "expected EventNodeStarted for review task node")
+			require.Equal(t, NodeTypeTask, startedReview.NodeType)
+			require.Equal(t, "document_review", startedReview.TaskTemplateID)
+			require.NotEmpty(t, startedReview.ActivationID)
+			require.Positive(t, startedReview.Seq)
+
+			for _, ev := range rec.byKind(EventNodeCompleted) {
+				if ev.NodeID == "review" {
+					evCopy := ev
+					completedReview = &evCopy
+				}
+			}
+			require.NotNil(t, completedReview, "expected EventNodeCompleted for review task node")
+			require.Equal(t, NodeTypeTask, completedReview.NodeType)
+			require.Equal(t, "document_review", completedReview.TaskTemplateID)
+			require.Equal(t, OutcomeCompleted, completedReview.Outcome)
+			require.Equal(t, startedReview.ActivationID, completedReview.ActivationID)
+			require.Equal(t, startedReview.Seq, completedReview.Seq)
 		})
 	}
 }
@@ -359,6 +374,7 @@ func TestLifecycleObserver_AdminParkAndResolutions(t *testing.T) {
 		resolved := rec.byKind(EventNodeAdminResolved)
 		require.Len(t, resolved, 1)
 		require.Equal(t, OutcomeAdminCompleted, resolved[0].Outcome)
+		require.GreaterOrEqual(t, resolved[0].Duration, time.Minute)
 
 		var sawAdminComplete bool
 		for _, ev := range rec.byKind(EventNodeCompleted) {
@@ -415,4 +431,224 @@ func TestLifecycleObserver_AdminParkAndResolutions(t *testing.T) {
 		require.Equal(t, OutcomeAborted, failed[0].Outcome)
 		require.Equal(t, "park_abort_flow", failed[0].DefinitionID)
 	})
+
+	t.Run("admin retry emits retried and a fresh node_started with new activation", func(t *testing.T) {
+		rec := &recordedEvents{}
+		_, env := newObservedEnv(t, rec)
+
+		def := WorkflowDefinition{
+			ID: "park_retry_flow",
+			Nodes: []Node{
+				{ID: "start", Type: NodeTypeStart},
+				{ID: "flaky_step", Type: NodeTypeTask, TaskTemplateID: "flaky_tpl"},
+				{ID: "end", Type: NodeTypeEnd},
+			},
+			Edges: []Edge{
+				{ID: "e1", SourceID: "start", TargetID: "flaky_step"},
+				{ID: "e2", SourceID: "flaky_step", TargetID: "end"},
+			},
+		}
+
+		var attempts int
+		var parkedActivation string
+		acts := &Activities{
+			ExecuteTaskActivityHandler: func(_ context.Context, p TaskPayload) (map[string]any, error) {
+				attempts++
+				if attempts == 1 {
+					parkedActivation = p.ActivationID
+					return nil, temporal.NewNonRetryableApplicationError("transient", "Fatal", nil)
+				}
+				return map[string]any{"ok": true}, nil
+			},
+			WorkflowCompletedActivityHandler: func(context.Context, WorkflowCompletion) error { return nil },
+		}
+		env.RegisterActivityWithOptions(acts.ExecuteTaskActivity, activity.RegisterOptions{Name: "ExecuteTaskActivity"})
+		env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
+		env.RegisterActivityWithOptions(acts.AdminParkActivity, activity.RegisterOptions{Name: "AdminParkActivity"})
+		env.OnActivity("AdminParkActivity", mock.Anything, mock.Anything).Return(nil).Maybe()
+
+		env.RegisterDelayedCallback(func() {
+			env.SignalWorkflow(AdminResolutionSignalName, AdminResolutionSignal{
+				NodeID:       "flaky_step",
+				ActivationID: parkedActivation,
+				Action:       AdminActionRetry,
+				Reason:       "retry after fix",
+			})
+		}, time.Minute)
+
+		env.ExecuteWorkflow("GraphInterpreterWorkflow", def, nil)
+		require.True(t, env.IsWorkflowCompleted())
+		require.NoError(t, env.GetWorkflowError())
+
+		var flakyStarts []LifecycleEvent
+		for _, ev := range rec.byKind(EventNodeStarted) {
+			if ev.NodeID == "flaky_step" {
+				flakyStarts = append(flakyStarts, ev)
+			}
+		}
+		require.Len(t, flakyStarts, 2, "expected initial and retry node_started events")
+		require.NotEqual(t, flakyStarts[0].ActivationID, flakyStarts[1].ActivationID)
+		require.Greater(t, flakyStarts[1].Seq, flakyStarts[0].Seq)
+
+		resolved := rec.byKind(EventNodeAdminResolved)
+		require.Len(t, resolved, 1)
+		require.Equal(t, OutcomeRetried, resolved[0].Outcome)
+		require.GreaterOrEqual(t, resolved[0].Duration, time.Minute)
+	})
+
+	t.Run("cancellation while parked emits workflow_failed with OutcomeFailed not aborted", func(t *testing.T) {
+		rec := &recordedEvents{}
+		_, env := newObservedEnv(t, rec)
+
+		def := WorkflowDefinition{
+			ID: "park_cancel_flow",
+			Nodes: []Node{
+				{ID: "start", Type: NodeTypeStart},
+				{ID: "failing_step", Type: NodeTypeTask, TaskTemplateID: "bad_tpl"},
+				{ID: "end", Type: NodeTypeEnd},
+			},
+			Edges: []Edge{
+				{ID: "e1", SourceID: "start", TargetID: "failing_step"},
+				{ID: "e2", SourceID: "failing_step", TargetID: "end"},
+			},
+		}
+
+		acts := &Activities{
+			ExecuteTaskActivityHandler: func(_ context.Context, _ TaskPayload) (map[string]any, error) {
+				return nil, temporal.NewNonRetryableApplicationError("boom", "Fatal", nil)
+			},
+		}
+		env.RegisterActivityWithOptions(acts.ExecuteTaskActivity, activity.RegisterOptions{Name: "ExecuteTaskActivity"})
+		env.RegisterActivityWithOptions(acts.AdminParkActivity, activity.RegisterOptions{Name: "AdminParkActivity"})
+		env.OnActivity("AdminParkActivity", mock.Anything, mock.Anything).Return(nil).Maybe()
+
+		env.RegisterDelayedCallback(func() {
+			env.CancelWorkflow()
+		}, time.Minute)
+
+		env.ExecuteWorkflow("GraphInterpreterWorkflow", def, nil)
+		require.True(t, env.IsWorkflowCompleted())
+		require.Error(t, env.GetWorkflowError())
+
+		failed := rec.byKind(EventWorkflowFailed)
+		require.Len(t, failed, 1)
+		require.Equal(t, OutcomeFailed, failed[0].Outcome)
+		require.Empty(t, rec.byKind(EventNodeAdminResolved))
+	})
+
+	t.Run("rejected gateway complete does not emit duplicate node_parked", func(t *testing.T) {
+		rec := &recordedEvents{}
+		_, env := newObservedEnv(t, rec)
+
+		def := WorkflowDefinition{
+			ID: "park_gateway_flow",
+			Nodes: []Node{
+				{ID: "start", Type: NodeTypeStart},
+				{ID: "decide", Type: NodeTypeGateway, GatewayType: GatewayTypeExclusiveSplit},
+				{ID: "end", Type: NodeTypeEnd},
+			},
+			Edges: []Edge{
+				{ID: "e1", SourceID: "start", TargetID: "decide"},
+				{ID: "e2", SourceID: "decide", TargetID: "end", Condition: "ready == true"},
+			},
+		}
+
+		acts := &Activities{
+			WorkflowCompletedActivityHandler: func(context.Context, WorkflowCompletion) error { return nil },
+		}
+		env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
+		env.RegisterActivityWithOptions(acts.AdminParkActivity, activity.RegisterOptions{Name: "AdminParkActivity"})
+		env.OnActivity("AdminParkActivity", mock.Anything, mock.Anything).Return(nil).Maybe()
+
+		var gatewayActivation string
+		env.RegisterDelayedCallback(func() {
+			parked := rec.byKind(EventNodeParked)
+			require.Len(t, parked, 1)
+			gatewayActivation = parked[0].ActivationID
+			// Complete is rejected for GATEWAY nodes and must not re-emit EventNodeParked.
+			env.SignalWorkflow(AdminResolutionSignalName, AdminResolutionSignal{
+				NodeID:       "decide",
+				ActivationID: gatewayActivation,
+				Action:       AdminActionComplete,
+			})
+		}, time.Minute)
+
+		env.RegisterDelayedCallback(func() {
+			env.SignalWorkflow(AdminResolutionSignalName, AdminResolutionSignal{
+				NodeID:                 "decide",
+				ActivationID:           gatewayActivation,
+				Action:                 AdminActionRetry,
+				WorkflowVariablesPatch: map[string]any{"ready": true},
+			})
+		}, 2*time.Minute)
+
+		env.ExecuteWorkflow("GraphInterpreterWorkflow", def, map[string]any{"ready": false})
+		require.True(t, env.IsWorkflowCompleted())
+		require.NoError(t, env.GetWorkflowError())
+
+		require.Len(t, rec.byKind(EventNodeParked), 1, "rejected gateway complete must not duplicate node_parked")
+		resolved := rec.byKind(EventNodeAdminResolved)
+		require.Len(t, resolved, 1)
+		require.Equal(t, OutcomeRetried, resolved[0].Outcome)
+		require.GreaterOrEqual(t, resolved[0].Duration, 2*time.Minute)
+	})
+}
+
+func TestLifecycleObserver_EarlyValidationFailureEmitsWorkflowFailed(t *testing.T) {
+	rec := &recordedEvents{}
+	_, env := newObservedEnv(t, rec)
+
+	def := WorkflowDefinition{
+		ID: "invalid_edge_flow",
+		Nodes: []Node{
+			{ID: "start", Type: NodeTypeStart},
+		},
+		Edges: []Edge{
+			{ID: "e1", SourceID: "start", TargetID: "missing_node"},
+		},
+	}
+
+	env.ExecuteWorkflow("GraphInterpreterWorkflow", def, nil)
+	require.True(t, env.IsWorkflowCompleted())
+	require.Error(t, env.GetWorkflowError())
+
+	require.Empty(t, rec.byKind(EventWorkflowStarted))
+	failed := rec.byKind(EventWorkflowFailed)
+	require.Len(t, failed, 1)
+	require.Equal(t, "invalid_edge_flow", failed[0].DefinitionID)
+	require.Equal(t, ExecutionKindTopLevel, failed[0].ExecutionKind)
+	require.Equal(t, OutcomeFailed, failed[0].Outcome)
+}
+
+func TestLifecycleObserver_TerminalNonEndNodeEmitsWorkflowCompleted(t *testing.T) {
+	rec := &recordedEvents{}
+	_, env := newObservedEnv(t, rec)
+
+	def := WorkflowDefinition{
+		ID: "terminal_task_flow",
+		Nodes: []Node{
+			{ID: "start", Type: NodeTypeStart},
+			{ID: "final_task", Type: NodeTypeTask, TaskTemplateID: "final_tpl"},
+		},
+		Edges: []Edge{
+			{ID: "e1", SourceID: "start", TargetID: "final_task"},
+		},
+	}
+
+	acts := &Activities{
+		ExecuteTaskActivityHandler: func(_ context.Context, _ TaskPayload) (map[string]any, error) {
+			return map[string]any{}, nil
+		},
+	}
+	env.RegisterActivityWithOptions(acts.ExecuteTaskActivity, activity.RegisterOptions{Name: "ExecuteTaskActivity"})
+
+	env.ExecuteWorkflow("GraphInterpreterWorkflow", def, nil)
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+
+	completed := rec.byKind(EventWorkflowCompleted)
+	require.Len(t, completed, 1)
+	require.Equal(t, "terminal_task_flow", completed[0].DefinitionID)
+	require.Equal(t, OutcomeCompleted, completed[0].Outcome)
+	require.Empty(t, completed[0].NodeID)
 }

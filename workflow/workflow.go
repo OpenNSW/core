@@ -41,10 +41,12 @@ type graphInterpreter struct {
 	// CompleteActivation, keyed by its ActivationID. See completion.go.
 	pendingCompletions map[string]workflow.Settable
 
-	observer      LifecycleObserver
-	startedAt     time.Time
-	executionKind ExecutionKind
-	rootDefID     string
+	observer            LifecycleObserver
+	startedAt           time.Time
+	executionKind       ExecutionKind
+	rootDefID           string
+	completedEndNode    *NodeInfo
+	completedEndOutcome string
 }
 
 // GraphInterpreterWorkflow is the entry point for the Temporal workflow that interprets a graph definition.
@@ -55,15 +57,6 @@ func GraphInterpreterWorkflow(ctx workflow.Context, def WorkflowDefinition, init
 func runGraphInterpreter(ctx workflow.Context, def WorkflowDefinition, initialWorkflowVariables map[string]any, observer LifecycleObserver) (*WorkflowInstance, error) {
 	if initialWorkflowVariables == nil {
 		initialWorkflowVariables = make(map[string]any)
-	}
-
-	// TODO: Implement comprehensive workflow definition validation (e.g. reachable nodes, dangling edges,
-	// start/end node counts, gateway pairings). Currently only validating batch gateway invariants.
-	if err := ValidateBatchGateways(def); err != nil {
-		return nil, fmt.Errorf("workflow definition validation failed: %w", err)
-	}
-	if err := ValidateParallelGateways(def); err != nil {
-		return nil, fmt.Errorf("workflow definition validation failed: %w", err)
 	}
 
 	instance := &WorkflowInstance{
@@ -85,6 +78,37 @@ func runGraphInterpreter(ctx workflow.Context, def WorkflowDefinition, initialWo
 		instance.WorkflowVariables[VarCaseID] = instance.ID
 	}
 
+	startedAt := workflow.Now(ctx)
+	interp := &graphInterpreter{
+		def:                     def,
+		instance:                instance,
+		edgeTokens:              make(map[string]int),
+		pendingAdminResolutions: make(map[string]workflow.Settable),
+		pendingCompletions:      make(map[string]workflow.Settable),
+		observer:                observer,
+		startedAt:               startedAt,
+	}
+	interp.initExecutionIdentity(ctx)
+
+	emitFailed := func(outcome string) {
+		interp.emit(ctx, LifecycleEvent{
+			Kind:     EventWorkflowFailed,
+			Outcome:  outcome,
+			Duration: workflow.Now(ctx).Sub(interp.startedAt),
+		})
+	}
+
+	// TODO: Implement comprehensive workflow definition validation (e.g. reachable nodes, dangling edges,
+	// start/end node counts, gateway pairings). Currently only validating batch gateway invariants.
+	if err := ValidateBatchGateways(def); err != nil {
+		emitFailed(OutcomeFailed)
+		return nil, fmt.Errorf("workflow definition validation failed: %w", err)
+	}
+	if err := ValidateParallelGateways(def); err != nil {
+		emitFailed(OutcomeFailed)
+		return nil, fmt.Errorf("workflow definition validation failed: %w", err)
+	}
+
 	for _, node := range def.Nodes {
 		instance.NodeInfo[node.ID] = &NodeInfo{
 			ID:             node.ID,
@@ -99,31 +123,22 @@ func runGraphInterpreter(ctx workflow.Context, def WorkflowDefinition, initialWo
 
 	for i, edge := range def.Edges {
 		if _, ok := instance.NodeInfo[edge.SourceID]; !ok {
+			emitFailed(OutcomeFailed)
 			return nil, fmt.Errorf("invalid edge definition: source node '%s' not found for edge '%s'", edge.SourceID, edge.ID)
 		}
 		if _, ok := instance.NodeInfo[edge.TargetID]; !ok {
+			emitFailed(OutcomeFailed)
 			return nil, fmt.Errorf("invalid edge definition: target node '%s' not found for edge '%s'", edge.TargetID, edge.ID)
 		}
 		instance.Edges[i] = edge
 	}
 
-	// Initialize our interpreter struct
-	startedAt := workflow.Now(ctx)
-	interp := &graphInterpreter{
-		def:                     def,
-		instance:                instance,
-		edgeTokens:              make(map[string]int),
-		pendingAdminResolutions: make(map[string]workflow.Settable),
-		pendingCompletions:      make(map[string]workflow.Settable),
-		observer:                observer,
-		startedAt:               startedAt,
-	}
 	interp.buildIndexes()
-	interp.initExecutionIdentity(ctx)
 
 	if err := workflow.SetQueryHandler(ctx, "GetStatus", func() (*WorkflowInstance, error) {
 		return instance, nil
 	}); err != nil {
+		emitFailed(OutcomeFailed)
 		return nil, fmt.Errorf("failed to set GetStatus query handler: %w", err)
 	}
 
@@ -151,6 +166,7 @@ func runGraphInterpreter(ctx workflow.Context, def WorkflowDefinition, initialWo
 
 	interp.startAdminResolutionDispatcher(ctx)
 	if err := interp.registerCompletionHandler(ctx); err != nil {
+		emitFailed(OutcomeFailed)
 		return nil, fmt.Errorf("failed to set %s update handler: %w", completeActivationUpdate, err)
 	}
 
@@ -163,11 +179,7 @@ func runGraphInterpreter(ctx workflow.Context, def WorkflowDefinition, initialWo
 	startNode := interp.findStartNode()
 	if startNode == nil {
 		instance.Status = StatusFailed
-		interp.emit(ctx, LifecycleEvent{
-			Kind:     EventWorkflowFailed,
-			Outcome:  OutcomeFailed,
-			Duration: workflow.Now(ctx).Sub(interp.startedAt),
-		})
+		emitFailed(OutcomeFailed)
 		return instance, fmt.Errorf("no START node found")
 	}
 
@@ -180,18 +192,27 @@ func runGraphInterpreter(ctx workflow.Context, def WorkflowDefinition, initialWo
 	if err := interp.executeNode(ctx, startNode.ID); err != nil {
 		instance.Status = StatusFailed
 		outcome := OutcomeFailed
-		if isTerminalAdminError(err) {
+		if ctx.Err() == nil && isAdminAborted(err) {
 			outcome = OutcomeAborted
 		}
-		interp.emit(ctx, LifecycleEvent{
-			Kind:     EventWorkflowFailed,
-			Outcome:  outcome,
-			Duration: workflow.Now(ctx).Sub(interp.startedAt),
-		})
+		emitFailed(outcome)
 		return instance, err
 	}
 
 	instance.Status = StatusCompleted
+	completedEv := LifecycleEvent{
+		Kind:     EventWorkflowCompleted,
+		Outcome:  OutcomeCompleted,
+		Duration: workflow.Now(ctx).Sub(interp.startedAt),
+	}
+	if interp.completedEndNode != nil {
+		completedEv.NodeID = interp.completedEndNode.ID
+		completedEv.NodeType = NodeTypeEnd
+		completedEv.Outcome = interp.completedEndOutcome
+		completedEv.ActivationID = interp.completedEndNode.ActivationID
+		completedEv.Seq = interp.completedEndNode.Seq
+	}
+	interp.emit(ctx, completedEv)
 	return instance, nil
 }
 
@@ -232,7 +253,7 @@ func (g *graphInterpreter) emit(ctx workflow.Context, ev LifecycleEvent) {
 	g.observer(ev)
 }
 
-func (g *graphInterpreter) markNodeCompleted(ctx workflow.Context, nodeInfo *NodeInfo, outcome string) time.Time {
+func (g *graphInterpreter) markNodeCompleted(ctx workflow.Context, nodeInfo *NodeInfo, outcome string) {
 	now := workflow.Now(ctx)
 	nodeInfo.Status = NodeStatusCompleted
 	nodeInfo.UpdatedAt = now
@@ -251,7 +272,6 @@ func (g *graphInterpreter) markNodeCompleted(ctx workflow.Context, nodeInfo *Nod
 		ActivationID:   nodeInfo.ActivationID,
 		Seq:            nodeInfo.Seq,
 	})
-	return now
 }
 
 // buildIndexes pre-computes node and edge lookups for performance and cleanliness
@@ -438,16 +458,9 @@ func (g *graphInterpreter) handleEndNode(ctx workflow.Context, nodeInfo *NodeInf
 			return withCategory(ParkCategoryTaskFailure, fmt.Errorf("unable to complete workflow: %w", err))
 		}
 	}
-	now := g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
-	g.emit(ctx, LifecycleEvent{
-		Kind:         EventWorkflowCompleted,
-		NodeID:       nodeInfo.ID,
-		NodeType:     NodeTypeEnd,
-		Outcome:      OutcomeCompleted,
-		Duration:     now.Sub(g.startedAt),
-		ActivationID: nodeInfo.ActivationID,
-		Seq:          nodeInfo.Seq,
-	})
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
+	g.completedEndNode = nodeInfo
+	g.completedEndOutcome = OutcomeCompleted
 	return nil
 }
 
@@ -470,6 +483,15 @@ func (g *graphInterpreter) mintActivation(ctx workflow.Context, nodeInfo *NodeIn
 	nodeInfo.ActivationID = newActivationID(g.instance.ID, node.ID, g.seq)
 	nodeInfo.Seq = g.seq
 	nodeInfo.StartedAt = workflow.Now(ctx)
+	g.emit(ctx, LifecycleEvent{
+		Kind:           EventNodeStarted,
+		NodeID:         nodeInfo.ID,
+		NodeType:       nodeInfo.Type,
+		GatewayType:    nodeInfo.GatewayType,
+		TaskTemplateID: nodeInfo.TaskTemplateID,
+		ActivationID:   nodeInfo.ActivationID,
+		Seq:            nodeInfo.Seq,
+	})
 }
 
 // mapTaskInputs builds the task's inputs from the workflow variables.
