@@ -40,18 +40,18 @@ func TestNewRemoteTransportWrapper_RecordsRequestsWithoutURLLeaks(t *testing.T) 
 
 	mgr := remote.NewManager(remote.WithManagerTransportWrapper(wrapper))
 	require.NoError(t, mgr.SetServices(remote.ServiceConfig{
-		ID:  "oga-npqs",
+		ID:  "service-a",
 		URL: srv.URL,
 	}))
 
-	_, err = mgr.CallRaw(context.Background(), "oga-npqs", remote.Request{
+	_, err = mgr.CallRaw(context.Background(), "service-a", remote.Request{
 		Method: http.MethodGet,
 		Path:   "/permits/secret-id-999?token=do-not-leak",
 	})
 	require.NoError(t, err)
 	require.True(t, baseWrapCalled)
 
-	_, err = mgr.CallRaw(context.Background(), "oga-npqs", remote.Request{
+	_, err = mgr.CallRaw(context.Background(), "service-a", remote.Request{
 		Method: http.MethodPost,
 		Path:   "/fail",
 	})
@@ -86,7 +86,7 @@ func TestNewRemoteTransportWrapper_RecordsRequestsWithoutURLLeaks(t *testing.T) 
 		svc := remoteAttrString(dp.Attributes, "remote.service")
 		outcome := remoteAttrString(dp.Attributes, "outcome")
 		code, hasCode := dp.Attributes.Value(attribute.Key("http.response.status_code"))
-		require.Equal(t, "oga-npqs", svc)
+		require.Equal(t, "service-a", svc)
 		require.True(t, hasCode)
 		if outcome == "ok" && code.AsInt64() == http.StatusOK {
 			sawOK = true
@@ -109,11 +109,11 @@ func TestNewRemoteTransportWrapper_RecordsTransportError(t *testing.T) {
 	wrapper, err := NewRemoteTransportWrapper(mp, nil)
 	require.NoError(t, err)
 
-	rt := wrapper("slsi-api", roundTripFunc(func(*http.Request) (*http.Response, error) {
+	rt := wrapper("service-b", roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	}))
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://slsi.example/check", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://service-b.example/check", nil)
 	require.NoError(t, err)
 	resp, err := rt.RoundTrip(req)
 	require.Nil(t, resp)
@@ -129,7 +129,7 @@ func TestNewRemoteTransportWrapper_RecordsTransportError(t *testing.T) {
 				continue
 			}
 			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
-				if remoteAttrString(dp.Attributes, "remote.service") == "slsi-api" &&
+				if remoteAttrString(dp.Attributes, "remote.service") == "service-b" &&
 					remoteAttrString(dp.Attributes, "outcome") == "transport_error" {
 					sawTransportErr = true
 					require.Equal(t, int64(1), dp.Value)
@@ -151,7 +151,7 @@ func TestNewRemoteAuthErrorObserver_RecordsServiceErrorsAndNilProvider(t *testin
 
 	obs, err := NewRemoteAuthErrorObserver(mp)
 	require.NoError(t, err)
-	obs("customs-asycuda", errors.New("invalid_client: secret-xyz"))
+	obs("partner-api", errors.New("invalid_client: secret-xyz"))
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(t.Context(), &rm))
@@ -167,7 +167,7 @@ func TestNewRemoteAuthErrorObserver_RecordsServiceErrorsAndNilProvider(t *testin
 				for iter.Next() {
 					require.NotContains(t, iter.Attribute().Value.String(), "secret-xyz")
 				}
-				if remoteAttrString(dp.Attributes, "remote.service") == "customs-asycuda" {
+				if remoteAttrString(dp.Attributes, "remote.service") == "partner-api" {
 					found = true
 					require.Equal(t, int64(1), dp.Value)
 				}
