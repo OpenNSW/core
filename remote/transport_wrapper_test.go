@@ -43,17 +43,17 @@ func TestManager_WithManagerTransportWrapper_TagsServiceAndPreservesTLS(t *testi
 	}))
 
 	require.NoError(t, mgr.SetServices(ServiceConfig{
-		ID:  "oga-npqs",
+		ID:  "service-a",
 		URL: srv.URL,
 	}))
 
 	var resp map[string]bool
-	require.NoError(t, mgr.Call(context.Background(), "oga-npqs", Request{Method: http.MethodGet, Path: "/ping"}, &resp))
+	require.NoError(t, mgr.Call(context.Background(), "service-a", Request{Method: http.MethodGet, Path: "/ping"}, &resp))
 	require.True(t, resp["ok"])
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, []string{"oga-npqs"}, observed)
+	require.Equal(t, []string{"service-a"}, observed)
 }
 
 func TestNewClient_WithTransportWrapperAppliedAfterTLSOption(t *testing.T) {
@@ -108,7 +108,7 @@ func TestManager_WithManagerAuthErrorObserver_FiresOnTokenFailure(t *testing.T) 
 	)
 
 	require.NoError(t, mgr.SetServices(ServiceConfig{
-		ID:  "slsi-api",
+		ID:  "service-b",
 		URL: apiSrv.URL,
 		Auth: &auth.Config{
 			Type: auth.TypeOAuth2,
@@ -120,11 +120,11 @@ func TestManager_WithManagerAuthErrorObserver_FiresOnTokenFailure(t *testing.T) 
 		},
 	}))
 
-	err := mgr.Call(context.Background(), "slsi-api", Request{Method: http.MethodGet, Path: "/check"}, nil)
+	err := mgr.Call(context.Background(), "service-b", Request{Method: http.MethodGet, Path: "/check"}, nil)
 	require.Error(t, err)
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, []string{"slsi-api"}, failedServices)
-	require.Equal(t, []string{"slsi-api"}, wrappedCalls)
+	require.Equal(t, []string{"service-b"}, failedServices)
+	require.Equal(t, []string{"service-b"}, wrappedCalls)
 }
