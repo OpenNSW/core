@@ -136,18 +136,28 @@ whose `x-search.service` names the service. Its value must be one the service of
 }
 ```
 
-- The host passes `Register` a `SearchValidators` map, with the `SearchValidator` of each
-  service. A validator is given a `SearchQuery`: the task's manifest version, the field's
+- The host implements a `SearchValidator` for each service, over the service's own lookup,
+  and passes them to `Register` in a `SearchValidators` map keyed by service name. Its
+  `Offers` method is given a `SearchQuery`: the task's manifest version, the field's
   `x-search.params` and the value.
 - An object without a text `value` is refused. A missing field is left to `required`, a
   value of another type to `type`, and an object's label isn't checked. Read-only values
   aren't checked either: they must come back as the step stored them.
-- A field whose service has no validator, or whose value a validator can't look up, fails
-  the submission with a `500`.
+- A form naming a service with no validator doesn't compile, so every submission on its
+  step fails with a `500`, drafts included. So does a submission whose value a validator
+  can't look up.
 
 ```go
+type lists struct{ store ListStore }
+
+// Offers reports whether q.Value is in the list q.Params["id"] names.
+func (l lists) Offers(ctx context.Context, q payloadschema.SearchQuery) (bool, error) {
+	id, _ := q.Params["id"].(string)
+	return l.store.Has(ctx, id, q.Value)
+}
+
 payloadschema.Register(extensions, formOf, namespaceOf, payloadschema.SearchValidators{
-	"lists": lists.Offers,
+	"lists": lists{store: store},
 })
 ```
 

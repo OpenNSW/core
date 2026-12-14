@@ -21,9 +21,14 @@ type SearchQuery struct {
 	Value           string
 }
 
-// SearchValidator reports whether a search service offers the value q asks
-// about. An error means it couldn't tell.
-type SearchValidator func(ctx context.Context, q SearchQuery) (bool, error)
+// SearchValidator is a search service as the check sees it: the host
+// implements one for each service its forms' x-search names, over that
+// service's own lookup.
+type SearchValidator interface {
+	// Offers reports whether the service offers the value q asks about. An
+	// error means it couldn't tell.
+	Offers(ctx context.Context, q SearchQuery) (bool, error)
+}
 
 // SearchValidators holds the SearchValidator of each search service, by the
 // name x-search.service gives it.
@@ -50,22 +55,22 @@ func (c *searchCheck) vocabulary() *jsonschema.Vocabulary {
 			if service == "" || (obj["type"] != "string" && obj["type"] != "object") {
 				return nil, nil
 			}
-			validate := c.validators[service]
-			if validate == nil {
+			validator := c.validators[service]
+			if validator == nil {
 				return nil, fmt.Errorf("x-search service %q has no validator", service)
 			}
 			params, _ := opts["params"].(map[string]any)
-			return &xSearch{check: c, service: service, validate: validate, params: params}, nil
+			return &xSearch{check: c, service: service, validator: validator, params: params}, nil
 		},
 	}
 }
 
 // xSearch is the x-search keyword of one field.
 type xSearch struct {
-	check    *searchCheck
-	service  string
-	validate SearchValidator
-	params   map[string]any
+	check     *searchCheck
+	service   string
+	validator SearchValidator
+	params    map[string]any
 }
 
 func (x *xSearch) Validate(ctx *jsonschema.ValidatorContext, v any) {
@@ -87,7 +92,7 @@ func (x *xSearch) Validate(ctx *jsonschema.ValidatorContext, v any) {
 // offered reports whether the service offers value. A failed lookup passes
 // here, and is kept for Execute to report.
 func (x *xSearch) offered(value string) bool {
-	ok, err := x.validate(x.check.ctx, SearchQuery{ManifestVersion: x.check.manifestVersion, Params: x.params, Value: value})
+	ok, err := x.validator.Offers(x.check.ctx, SearchQuery{ManifestVersion: x.check.manifestVersion, Params: x.params, Value: value})
 	if err != nil {
 		if x.check.err == nil {
 			x.check.err = fmt.Errorf("x-search service %q: %w", x.service, err)

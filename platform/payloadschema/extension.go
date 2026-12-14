@@ -62,16 +62,8 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 	if err != nil {
 		return err
 	}
-	// A draft may be incomplete, so it is not held to the form's rules, its
-	// search fields' among them. It is held to the read-only ones, since it
-	// overwrites the values they compare against.
-	var search *searchCheck
-	var vocabularies []*jsonschema.Vocabulary
-	if !IsDraft(ctx) {
-		search = &searchCheck{ctx: ctx, manifestVersion: record.ManifestVersion, validators: e.searchValidators}
-		vocabularies = append(vocabularies, search.vocabulary())
-	}
-	compiled, err := compile(f.Schema, vocabularies...)
+	search := &searchCheck{ctx: ctx, manifestVersion: record.ManifestVersion, validators: e.searchValidators}
+	compiled, err := compile(f.Schema, search.vocabulary())
 	if err != nil {
 		return fmt.Errorf("payload schema: form %q: %w", formID, err)
 	}
@@ -82,12 +74,11 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 
 	data := formData(payload)
 	var found []Violation
-	if search != nil {
-		err := compiled.Validate(data)
-		if search.err != nil {
-			return fmt.Errorf("payload schema: step template %q: %w", record.ActiveTaskTemplateID, search.err)
-		}
-		if err != nil {
+	// A draft may be incomplete, so it is not held to the form's rules. It is
+	// held to the read-only ones, since it overwrites the values they compare
+	// against.
+	if !IsDraft(ctx) {
+		if err := compiled.Validate(data); err != nil {
 			var invalid *jsonschema.ValidationError
 			if !errors.As(err, &invalid) {
 				return fmt.Errorf("payload schema: validate submission for step template %q: %w", record.ActiveTaskTemplateID, err)
@@ -96,6 +87,9 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 			if dropReadOnly(invalid, readOnlyAt) {
 				found = append(found, violations(invalid)...)
 			}
+		}
+		if search.err != nil {
+			return fmt.Errorf("payload schema: step template %q: %w", record.ActiveTaskTemplateID, search.err)
 		}
 	}
 	if readOnly.root != nil {
