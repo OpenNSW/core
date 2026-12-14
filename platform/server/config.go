@@ -2,14 +2,13 @@
 // Copyright (c) 2026 Lanka Software Foundation
 
 // Package server provides shared configuration, OAuth2 scope definitions,
-// logging setup, and HTTP server wiring for OpenNSW platform deployments.
+// and logging setup for OpenNSW platform deployments.
 package server
 
 import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/OpenNSW/core/payment"
 	"github.com/OpenNSW/core/refid"
 	"github.com/OpenNSW/core/remote"
+	"github.com/OpenNSW/core/shared/validation"
 	"github.com/OpenNSW/core/telemetry"
 	"github.com/OpenNSW/core/temporal"
 
@@ -105,7 +105,7 @@ func (s HTTPConfig) Validate() error {
 	if s.ServiceURL == "" {
 		return fmt.Errorf("server.serviceURL is required")
 	}
-	if err := HTTPURL("server.serviceURL", s.ServiceURL); err != nil {
+	if err := validation.HTTPURL("server.serviceURL", s.ServiceURL); err != nil {
 		return err
 	}
 	if s.MaxRequestBytes <= 0 {
@@ -206,8 +206,14 @@ func (c NotificationConfig) Build() ([]notification.Provider, error) {
 }
 
 // Validate checks all generic platform configuration sections, including the
-// APP_ENV=development guard on insecure TLS settings.
+// APP_ENV=development guard on insecure TLS settings across authn, outbound
+// services, and notification providers. On top of the underlying core/*
+// validators, it requires explicit Postgres settings (port, sslMode, and
+// positive pool bounds) and explicit CORS allowedMethods and allowedHeaders.
 func (c *Config) Validate() error {
+	if c == nil {
+		return errors.New("config is required")
+	}
 	if err := c.Server.Validate(); err != nil {
 		return fmt.Errorf("invalid server configuration: %w", err)
 	}
@@ -229,6 +235,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("authn.insecureSkipTLSVerify: insecure TLS verification requested but APP_ENV is not \"development\" (unset or any other value is treated as production); refusing to start — provide a trusted certificate chain, or set APP_ENV=development for a non-production run")
 	}
 	if err := guardServicesConfigTLS(c.Services); err != nil {
+		return err
+	}
+	if err := guardNotificationConfigTLS(c.Notification); err != nil {
 		return err
 	}
 	return c.validateAuxiliary()
@@ -259,26 +268,14 @@ func (c *Config) validateAuxiliary() error {
 	return nil
 }
 
-// HTTPURL validates that value is an absolute http or https URL.
-func HTTPURL(name, value string) error {
-	parsed, err := url.ParseRequestURI(strings.TrimSpace(value))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return fmt.Errorf("%s must be a valid absolute URL", name)
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return fmt.Errorf("%s must use http or https", name)
-	}
-	return nil
-}
-
-// validateDatabase checks core/database's rules plus the Postgres settings a
-// deployment must set explicitly (port, sslMode, and pool bounds).
+// validateDatabase checks core/database's rules, restricts the driver to
+// Postgres, and requires explicit Postgres port, sslMode, and pool bounds.
 func validateDatabase(cfg database.Config) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 	if cfg.Driver != database.Postgres {
-		return nil // openDatabase rejects unsupported drivers with a clear error
+		return fmt.Errorf("unsupported database driver %q: only %q is supported", cfg.Driver, database.Postgres)
 	}
 	if p := cfg.Postgres.Port; p < 1 || p > 65535 {
 		return fmt.Errorf("db.postgres.port must be between 1 and 65535, got %d", p)
@@ -320,6 +317,13 @@ func guardServicesConfigTLS(services []remote.ServiceConfig) error {
 		if s.Auth != nil && s.Auth.OAuth2 != nil && s.Auth.OAuth2.InsecureSkipTLSVerify && !isDevEnvironment() {
 			return fmt.Errorf("services service %q auth.oauth2.insecureSkipTLSVerify: APP_ENV is not \"development\" (unset or any other value is treated as production); refusing to start", s.ID)
 		}
+	}
+	return nil
+}
+
+func guardNotificationConfigTLS(n NotificationConfig) error {
+	if n.Providers.Email != nil && n.Providers.Email.Auth.OAuth2 != nil && n.Providers.Email.Auth.OAuth2.InsecureSkipTLSVerify && !isDevEnvironment() {
+		return fmt.Errorf("notification.providers.email.auth.oauth2.insecureSkipTLSVerify: APP_ENV is not \"development\" (unset or any other value is treated as production); refusing to start")
 	}
 	return nil
 }

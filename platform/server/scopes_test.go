@@ -3,7 +3,10 @@
 
 package server
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDefaultScopes(t *testing.T) {
 	sc := DefaultScopes()
@@ -31,5 +34,20 @@ func TestDefaultScopes(t *testing.T) {
 			t.Errorf("DefaultScopes().%s duplicates %s (%q)", name, prev, val)
 		}
 		seen[val] = name
+	}
+	if err := sc.Validate(); err != nil {
+		t.Fatalf("DefaultScopes().Validate() = %v, want nil", err)
+	}
+}
+
+func TestScopes_Validate(t *testing.T) {
+	if err := (Scopes{}).Validate(); err == nil || !strings.Contains(err.Error(), "TaskRead") {
+		t.Fatalf("empty Scopes.Validate() = %v, want TaskRead error", err)
+	}
+
+	sc := DefaultScopes()
+	sc.StorageInternalWrite = "   "
+	if err := sc.Validate(); err == nil || !strings.Contains(err.Error(), "StorageInternalWrite") {
+		t.Fatalf("blank StorageInternalWrite Validate() = %v, want StorageInternalWrite error", err)
 	}
 }

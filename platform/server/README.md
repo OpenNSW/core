@@ -10,6 +10,6 @@ platform servers.
   `cors`, `services`, `payment`, `refid`, `notification`, `flows`, `otel`)
   embeddable via `yaml:",inline"`, with `Validate()` and production TLS guards.
 - `Scopes` (`scopes.go`): neutral default OAuth2 scope names (`DefaultScopes()`)
-  for built-in platform routes, overridable per deployment.
-- `ConfigureLogging` (`logging.go`): trace-aware `slog` handler wired to
-  `core/telemetry` and `httputil.CorrelationIDFunc`.
+  for built-in platform routes, overridable per deployment, with `Validate()`.
+- `ConfigureLogging` (`logging.go`): trace-aware `slog` handler for a given
+  `slog.Level`, wired to `core/telemetry` and `httputil.CorrelationIDFunc`.

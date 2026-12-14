@@ -52,7 +52,7 @@ func TestErrorResponseCorrelationIDMatchesTraceID(t *testing.T) {
 	t.Cleanup(func() { _ = tel.Shutdown(context.Background()) })
 
 	var logOutput bytes.Buffer
-	configureLogging(&Config{Server: HTTPConfig{LogLevel: slog.LevelInfo}}, &logOutput)
+	configureLogging(slog.LevelInfo, &logOutput)
 
 	var got httputil.ErrorResponse
 	var traceID string
@@ -87,14 +87,14 @@ func TestConfigureLoggingAddSourceTiedToDebugLevel(t *testing.T) {
 	restoreStartupGlobals(t)
 
 	var debugOutput bytes.Buffer
-	configureLogging(&Config{Server: HTTPConfig{LogLevel: slog.LevelDebug}}, &debugOutput)
+	configureLogging(slog.LevelDebug, &debugOutput)
 	slog.Info("test message")
 	if !strings.Contains(debugOutput.String(), "source=") {
 		t.Errorf("expected source location at debug level, got: %s", debugOutput.String())
 	}
 
 	var infoOutput bytes.Buffer
-	configureLogging(&Config{Server: HTTPConfig{LogLevel: slog.LevelInfo}}, &infoOutput)
+	configureLogging(slog.LevelInfo, &infoOutput)
 	slog.Info("test message")
 	if strings.Contains(infoOutput.String(), "source=") {
 		t.Errorf("expected no source location at info level, got: %s", infoOutput.String())
@@ -149,7 +149,7 @@ func TestConfigureLoggingExtrasHonorLogLevelAndSpanContext(t *testing.T) {
 	restoreStartupGlobals(t)
 
 	extra := newAlwaysEnabledHandler()
-	configureLogging(&Config{Server: HTTPConfig{LogLevel: slog.LevelInfo}}, io.Discard, extra)
+	configureLogging(slog.LevelInfo, io.Discard, extra)
 
 	if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
 		t.Fatal("debug enabled at info log level")

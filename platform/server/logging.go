@@ -16,18 +16,18 @@ import (
 	"github.com/OpenNSW/core/platform/systemlog"
 )
 
-// ConfigureLogging installs the trace-aware slog handler as the process
-// default and wires httputil's correlation ID hook to telemetry.TraceID, so
-// the correlationId returned in error responses matches trace_id in server
-// logs.
-func ConfigureLogging(cfg *Config) {
-	configureLogging(cfg, os.Stdout)
+// ConfigureLogging installs the trace-aware slog handler at level as the
+// process default and wires httputil's correlation ID hook to
+// telemetry.TraceID, so the correlationId returned in error responses matches
+// trace_id in server logs.
+func ConfigureLogging(level slog.Level) {
+	configureLogging(level, os.Stdout)
 }
 
-func configureLogging(cfg *Config, dest io.Writer, extras ...slog.Handler) {
+func configureLogging(level slog.Level, dest io.Writer, extras ...slog.Handler) {
 	opts := &slog.HandlerOptions{
-		AddSource: cfg.Server.LogLevel <= slog.LevelDebug,
-		Level:     cfg.Server.LogLevel,
+		AddSource: level <= slog.LevelDebug,
+		Level:     level,
 	}
 	handlers := []slog.Handler{
 		systemlog.StampCategory(telemetrylogging.NewHandler(slog.NewTextHandler(dest, opts))),
@@ -40,7 +40,7 @@ func configureLogging(cfg *Config, dest io.Writer, extras ...slog.Handler) {
 			// logging turns on. OTLP log records carry the OTel span context
 			// directly; StampCategory tags plain lines as system.
 			handlers = append(handlers, &levelFilter{
-				min:  cfg.Server.LogLevel,
+				min:  level,
 				next: systemlog.StampCategory(h),
 			})
 		}

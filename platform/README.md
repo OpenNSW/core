@@ -48,4 +48,4 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | `profile` | HTTP handler for the authenticated caller's own profile and nested company summary |
 | `profile/company` | Company profiles: a company's name, organizational unit handle, roles and data, and the HTTP handler that lists companies |
 | `profile/user` | User profiles: the record a user gets on first sign-in, keyed by their identity provider ID |
-| [`server`](server/README.md) | Shared HTTP server and bootstrap wiring for OpenNSW platform deployments, with extension hooks for host-specific plugins, projectors, caseflow callbacks, and routes |
+| [`server`](server/README.md) | Shared server configuration, OAuth2 scope definitions, and trace-aware logging for OpenNSW platform deployments |

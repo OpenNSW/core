@@ -104,6 +104,13 @@ func TestConfig_Validate(t *testing.T) {
 		t.Fatalf("validConfig(t).Validate() = %v, want nil", err)
 	}
 
+	t.Run("nil config", func(t *testing.T) {
+		var cfg *Config
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "config is required") {
+			t.Fatalf("err = %v, want config is required error", err)
+		}
+	})
+
 	t.Run("invalid port", func(t *testing.T) {
 		cfg := validConfig(t)
 		cfg.Server.Port = 0
@@ -117,6 +124,48 @@ func TestConfig_Validate(t *testing.T) {
 		cfg.Server.ServiceURL = "ftp://example.com"
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "server.serviceURL") {
 			t.Fatalf("err = %v, want server.serviceURL error", err)
+		}
+	})
+
+	t.Run("invalid HTTP limits and timeouts", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			mutate  func(*HTTPConfig)
+			wantErr string
+		}{
+			{"maxRequestBytes", func(h *HTTPConfig) { h.MaxRequestBytes = 0 }, "server.maxRequestBytes"},
+			{"readHeaderTimeout", func(h *HTTPConfig) { h.ReadHeaderTimeout = 0 }, "server.readHeaderTimeout"},
+			{"readTimeout", func(h *HTTPConfig) { h.ReadTimeout = 0 }, "server.readTimeout"},
+			{"writeTimeout", func(h *HTTPConfig) { h.WriteTimeout = 0 }, "server.writeTimeout"},
+			{"idleTimeout", func(h *HTTPConfig) { h.IdleTimeout = 0 }, "server.idleTimeout"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg := validConfig(t)
+				tc.mutate(&cfg.Server)
+				if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %s error", err, tc.wantErr)
+				}
+			})
+		}
+	})
+
+	t.Run("unsupported database driver", func(t *testing.T) {
+		cfg := validConfig(t)
+		cfg.Database = database.Config{
+			Driver: database.SQLite,
+			SQLite: &database.SQLiteConfig{Path: ":memory:"},
+		}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unsupported database driver") {
+			t.Fatalf("err = %v, want unsupported database driver error", err)
+		}
+	})
+
+	t.Run("invalid postgres port", func(t *testing.T) {
+		cfg := validConfig(t)
+		cfg.Database.Postgres.Port = 0
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "db.postgres.port") {
+			t.Fatalf("err = %v, want db.postgres.port error", err)
 		}
 	})
 
@@ -201,15 +250,103 @@ func TestConfig_InsecureTLSGuard(t *testing.T) {
 			t.Fatalf("err = %v, want service insecureSkipTLSVerify rejection", err)
 		}
 	})
+
+	t.Run("notification email oauth2 insecure TLS rejected in production", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		cfg := validConfig(t)
+		cfg.Notification = NotificationConfig{
+			Providers: NotificationProviders{
+				Email: &providers.EmailConfig{
+					BaseURL:  "https://mail.example.com",
+					SMTPHost: "smtp.example.com",
+					SMTPPort: 587,
+					Sender:   "noreply@example.com",
+					Auth: auth.Config{
+						Type: auth.TypeOAuth2,
+						OAuth2: &auth.OAuth2Config{
+							TokenURL:              "https://idp.example.com/token",
+							ClientID:              "mailer",
+							ClientSecret:          "secret",
+							InsecureSkipTLSVerify: true,
+						},
+					},
+				},
+			},
+		}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "notification.providers.email.auth.oauth2.insecureSkipTLSVerify") {
+			t.Fatalf("err = %v, want notification email insecureSkipTLSVerify rejection", err)
+		}
+	})
+
+	t.Run("notification email oauth2 insecure TLS allowed in development", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		cfg := validConfig(t)
+		cfg.Notification = NotificationConfig{
+			Providers: NotificationProviders{
+				Email: &providers.EmailConfig{
+					BaseURL:  "https://mail.example.com",
+					SMTPHost: "smtp.example.com",
+					SMTPPort: 587,
+					Sender:   "noreply@example.com",
+					Auth: auth.Config{
+						Type: auth.TypeOAuth2,
+						OAuth2: &auth.OAuth2Config{
+							TokenURL:              "https://idp.example.com/token",
+							ClientID:              "mailer",
+							ClientSecret:          "secret",
+							InsecureSkipTLSVerify: true,
+						},
+					},
+				},
+			},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v, want nil in development", err)
+		}
+	})
 }
 
-func TestHTTPURL(t *testing.T) {
-	if err := HTTPURL("u", "https://example.com/path"); err != nil {
-		t.Fatalf("valid https URL failed: %v", err)
+func TestHTTPConfig_RequestLimitAboveRecommended(t *testing.T) {
+	if (HTTPConfig{MaxRequestBytes: RecommendedMaxRequestBytes}).RequestLimitAboveRecommended() {
+		t.Fatal("exact recommended limit should not be flagged as above")
 	}
-	for _, bad := range []string{"", "not-a-url", "/relative", "ftp://example.com"} {
-		if err := HTTPURL("u", bad); err == nil {
-			t.Errorf("HTTPURL(%q) = nil, want error", bad)
+	if !(HTTPConfig{MaxRequestBytes: RecommendedMaxRequestBytes + 1}).RequestLimitAboveRecommended() {
+		t.Fatal("limit above recommended should be flagged")
+	}
+}
+
+func TestNotificationConfig_Build(t *testing.T) {
+	t.Run("empty builds no providers", func(t *testing.T) {
+		got, err := (NotificationConfig{}).Build()
+		if err != nil {
+			t.Fatalf("Build() error = %v", err)
 		}
-	}
+		if len(got) != 0 {
+			t.Fatalf("len(providers) = %d, want 0", len(got))
+		}
+	})
+
+	t.Run("smtp and sms build together", func(t *testing.T) {
+		cfg := NotificationConfig{
+			Providers: NotificationProviders{
+				SMTP: &providers.SMTPConfig{
+					Host:   "smtp.example.com",
+					Sender: "noreply@example.com",
+				},
+				SMS: &providers.SMSConfig{
+					BaseURL:  "https://sms.example.com",
+					SIDCode:  "0123",
+					UserName: "user",
+					Password: "secret",
+				},
+			},
+		}
+		got, err := cfg.Build()
+		if err != nil {
+			t.Fatalf("Build() error = %v", err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("len(providers) = %d, want 2", len(got))
+		}
+	})
 }
