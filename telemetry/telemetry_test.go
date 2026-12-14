@@ -425,6 +425,86 @@ func TestHandlerTrustedParentFuncDecidesPerRequest(t *testing.T) {
 	}
 }
 
+func TestHandlerSkipTracesFunc(t *testing.T) {
+	isHealthProbe := func(r *http.Request) bool {
+		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/health"
+	}
+
+	tests := []struct {
+		name      string
+		skip      func(*http.Request) bool
+		method    string
+		path      string
+		wantSpans int
+		wantRoute string
+	}{
+		{name: "GET health skips span", skip: isHealthProbe, method: http.MethodGet, path: "/health", wantSpans: 0, wantRoute: "/health"},
+		{name: "HEAD health skips span", skip: isHealthProbe, method: http.MethodHead, path: "/health", wantSpans: 0, wantRoute: "/health"},
+		{name: "POST health records span", skip: isHealthProbe, method: http.MethodPost, path: "/health", wantSpans: 1, wantRoute: "/health"},
+		{name: "normal route records span", skip: isHealthProbe, method: http.MethodGet, path: "/api/v1/items", wantSpans: 1, wantRoute: "/api/v1/items"},
+		{name: "nil skip func records span", skip: nil, method: http.MethodGet, path: "/health", wantSpans: 1, wantRoute: "/health"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, reader, spans := testProvider(t)
+			mux := http.NewServeMux()
+			mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			})
+			mux.HandleFunc("GET /api/v1/items", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			})
+
+			rec := httptest.NewRecorder()
+			p.Handler("api", mux, WithSkipTracesFunc(tt.skip)).ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if got := len(spans.GetSpans()); got != tt.wantSpans {
+				t.Fatalf("spans = %d, want %d", got, tt.wantSpans)
+			}
+			traceHeader := rec.Header().Get(TraceIDHeader)
+			if tt.wantSpans == 0 && traceHeader != "" {
+				t.Fatalf("%s = %q, want empty when trace is skipped", TraceIDHeader, traceHeader)
+			}
+			if tt.wantSpans == 1 && len(traceHeader) != 32 {
+				t.Fatalf("%s = %q, want 32 hex characters", TraceIDHeader, traceHeader)
+			}
+			points := durationDataPoints(t, reader)
+			if len(points) != 1 {
+				t.Fatalf("metric points = %d, want 1", len(points))
+			}
+			if got, _ := points[0].Attributes.Value(semconv.HTTPRouteKey); got.AsString() != tt.wantRoute {
+				t.Fatalf("http.route = %q, want %q", got.AsString(), tt.wantRoute)
+			}
+		})
+	}
+}
+
+func TestShutdownFlushesLogsFirst(t *testing.T) {
+	c := newCollector(t)
+	p, err := Start(t.Context(), Config{
+		Endpoint:    c.URL,
+		ServiceName: "svc",
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	exercise(t, p)
+	if err := p.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	paths := c.paths()
+	if len(paths) < 3 {
+		t.Fatalf("export paths = %v, want logs, metrics, and traces", paths)
+	}
+	if paths[0] != "/v1/logs" {
+		t.Fatalf("first exported path = %q (all: %v), want /v1/logs first", paths[0], paths)
+	}
+}
+
 func TestTransportPropagatesTrace(t *testing.T) {
 	p, _, spans := testProvider(t)
 	var traceparent string

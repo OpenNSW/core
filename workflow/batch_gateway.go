@@ -67,8 +67,7 @@ func (g *graphInterpreter) handleBatchSplitGateway(ctx workflow.Context, nodeInf
 		if err := g.setBatchOutputs(node, nil); err != nil {
 			return err
 		}
-		nodeInfo.Status = NodeStatusCompleted
-		nodeInfo.UpdatedAt = workflow.Now(ctx)
+		g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 		return g.skipToJoinOutEdge(ctx, joinNodeID)
 	}
 
@@ -136,8 +135,7 @@ func (g *graphInterpreter) handleBatchSplitGateway(ctx workflow.Context, nodeInf
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("BATCH_SPLIT %s partitioned %d items into %d partitions", node.ID, len(items), len(partitions)))
 
-	nodeInfo.Status = NodeStatusCompleted
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 	return g.skipToJoinOutEdge(ctx, joinNodeID)
 }
 
@@ -334,8 +332,7 @@ func (g *graphInterpreter) handleBatchJoinGateway(ctx workflow.Context, nodeInfo
 		return withCategory(ParkCategoryDefinitionError, fmt.Errorf("BATCH_JOIN node %s: batch_join.gateway_node_id is required", node.ID))
 	}
 
-	nodeInfo.Status = NodeStatusCompleted
-	nodeInfo.UpdatedAt = workflow.Now(ctx)
+	g.markNodeCompleted(ctx, nodeInfo, OutcomeCompleted)
 
 	g.instance.AuditTrail = append(g.instance.AuditTrail,
 		fmt.Sprintf("BATCH_JOIN %s completed (paired with %s)", node.ID, config.GatewayNodeID))
@@ -350,10 +347,8 @@ func (g *graphInterpreter) handleBatchJoinGateway(ctx workflow.Context, nodeInfo
 // join node, skipping the join node's own handler (since BATCH_SPLIT already did the work).
 func (g *graphInterpreter) skipToJoinOutEdge(ctx workflow.Context, joinNodeID string) error {
 	// Mark the join node as completed.
-	joinInfo := g.instance.NodeInfo[joinNodeID]
-	if joinInfo != nil {
-		joinInfo.Status = NodeStatusCompleted
-		joinInfo.UpdatedAt = workflow.Now(ctx)
+	if joinInfo := g.instance.NodeInfo[joinNodeID]; joinInfo != nil {
+		g.markNodeCompleted(ctx, joinInfo, OutcomeCompleted)
 	}
 
 	joinOutEdges := g.outEdges[joinNodeID]
@@ -496,14 +491,14 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 	// If the branch connects directly to the join, synthetic START connects directly to synthetic END.
 	entryTargetID := startNodeID
 	if entryTargetID == stopNodeID {
-		entryTargetID = "_batch_end"
+		entryTargetID = InlineSubgraphEndNodeID
 	}
 
 	subNodes := []Node{
-		{ID: "_batch_start", Type: NodeTypeStart},
+		{ID: InlineSubgraphStartNodeID, Type: NodeTypeStart},
 	}
 	subEdges := []Edge{
-		{ID: "_batch_e_start", SourceID: "_batch_start", TargetID: entryTargetID},
+		{ID: inlineSubgraphStartEdgeID, SourceID: InlineSubgraphStartNodeID, TargetID: entryTargetID},
 	}
 
 	for _, node := range def.Nodes {
@@ -512,7 +507,7 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		}
 	}
 
-	endNode := Node{ID: "_batch_end", Type: NodeTypeEnd}
+	endNode := Node{ID: InlineSubgraphEndNodeID, Type: NodeTypeEnd}
 	subNodes = append(subNodes, endNode)
 
 	for _, edge := range def.Edges {
@@ -522,9 +517,9 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		if edge.TargetID == stopNodeID {
 			// Redirect to synthetic END.
 			subEdges = append(subEdges, Edge{
-				ID:        edge.ID + "_to_end",
+				ID:        edge.ID + inlineSubgraphEndEdgeSuffix,
 				SourceID:  edge.SourceID,
-				TargetID:  "_batch_end",
+				TargetID:  InlineSubgraphEndNodeID,
 				Condition: edge.Condition,
 			})
 		} else if reachable[edge.TargetID] {
@@ -532,10 +527,16 @@ func extractSubGraph(def WorkflowDefinition, startNodeID, stopNodeID string) Wor
 		}
 	}
 
+	rootID := def.InlineSubgraphRootID
+	if rootID == "" {
+		rootID = def.ID
+	}
+
 	return WorkflowDefinition{
-		ID:    def.ID + "_batch_" + startNodeID,
-		Name:  def.Name + " (batch sub-graph)",
-		Nodes: subNodes,
-		Edges: subEdges,
+		ID:                   def.ID + inlineSubgraphIDSep + startNodeID,
+		Name:                 def.Name + " (batch sub-graph)",
+		Nodes:                subNodes,
+		Edges:                subEdges,
+		InlineSubgraphRootID: rootID,
 	}
 }
