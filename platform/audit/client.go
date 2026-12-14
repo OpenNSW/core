@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenNSW/core/trace"
+	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/OpenNSW/core/platform/authn"
 )
@@ -207,8 +207,8 @@ func (c *Client) Audit(ctx context.Context, e Event) {
 		Message:    msg,
 		Metadata:   e.Metadata,
 	}
-	if tid := trace.GetTraceID(ctx); tid != "" {
-		rec.TraceID = tid
+	if sc := oteltrace.SpanContextFromContext(ctx); sc.HasTraceID() {
+		rec.TraceID = sc.TraceID().String()
 	}
 
 	// Detach from the request context after reading actor/trace so sink work

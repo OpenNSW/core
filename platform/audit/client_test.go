@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/OpenNSW/core/trace"
+	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/OpenNSW/core/platform/authn"
 )
@@ -23,7 +23,14 @@ func TestClient_Audit_Member(t *testing.T) {
 		UserID: "user-1",
 		Roles:  []string{"trader"},
 	})
-	ctx = trace.ContextWithTraceID(ctx, "trace-1")
+	traceID, err := oteltrace.TraceIDFromHex("0102030405060708090a0b0c0d0e0f10")
+	if err != nil {
+		t.Fatalf("parse trace ID: %v", err)
+	}
+	ctx = oteltrace.ContextWithSpanContext(ctx, oteltrace.NewSpanContext(oteltrace.SpanContextConfig{
+		TraceID: traceID,
+		SpanID:  oteltrace.SpanID{1},
+	}))
 
 	client.Audit(ctx, Event{
 		EventType:  EventConsignment,
@@ -45,8 +52,8 @@ func TestClient_Audit_Member(t *testing.T) {
 	if r.ActorID != "user-1" {
 		t.Errorf("ActorID = %s, want user-1", r.ActorID)
 	}
-	if r.TraceID != "trace-1" {
-		t.Errorf("TraceID = %s, want trace-1", r.TraceID)
+	if r.TraceID != traceID.String() {
+		t.Errorf("TraceID = %s, want %s", r.TraceID, traceID.String())
 	}
 	if r.Status != StatusSuccess {
 		t.Errorf("Status = %s, want %s", r.Status, StatusSuccess)
@@ -86,6 +93,9 @@ func TestClient_Audit_SystemAnonymous(t *testing.T) {
 	r := sink.Records()[0]
 	if r.ActorType != ActorSystem || r.ActorID != "anonymous" {
 		t.Fatalf("actor = %s/%s", r.ActorType, r.ActorID)
+	}
+	if r.TraceID != "" {
+		t.Errorf("TraceID = %q, want empty without span context", r.TraceID)
 	}
 }
 
