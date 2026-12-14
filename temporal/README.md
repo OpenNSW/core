@@ -20,6 +20,12 @@ defer client.Close()
 
 The returned `client.Client` is the standard Temporal Go SDK client. Pass it to `workflow.NewTemporalManager` and `taskflow/orchestrator.NewTaskManager`.
 
+To export Temporal SDK client and worker metrics (schedule-to-start latency, task execution latency, retries, sticky-cache stats), pass `WithMetricsHandler(...)`:
+
+```go
+client, err := temporal.NewClient(cfg, temporal.WithMetricsHandler(metricsHandler))
+```
+
 ## Config
 
 | Field       | YAML key    | Type         | Description                                             |
