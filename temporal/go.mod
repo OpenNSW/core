@@ -4,10 +4,10 @@ go 1.26.0
 
 require (
 	github.com/OpenNSW/core/shared v0.4.0
-	go.temporal.io/api v1.64.3
-	go.temporal.io/sdk v1.52.0
+	go.temporal.io/api v1.64.5
+	go.temporal.io/sdk v1.53.0
 	go.yaml.in/yaml/v3 v3.0.6
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 )
 
 require (
@@ -25,7 +25,7 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.3.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
