@@ -250,6 +250,11 @@ func (g *graphInterpreter) emit(ctx workflow.Context, ev LifecycleEvent) {
 	ev.RunID = info.WorkflowExecution.RunID
 	ev.CaseID = g.caseID()
 	ev.ManifestVersion = g.manifestVersion()
+	defer func() {
+		if r := recover(); r != nil {
+			workflow.GetLogger(ctx).Error("lifecycle observer panicked", "event", ev.Kind, "node_id", ev.NodeID, "panic", r)
+		}
+	}()
 	g.observer(ev)
 }
 

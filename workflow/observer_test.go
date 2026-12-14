@@ -652,3 +652,46 @@ func TestLifecycleObserver_TerminalNonEndNodeEmitsWorkflowCompleted(t *testing.T
 	require.Equal(t, OutcomeCompleted, completed[0].Outcome)
 	require.Empty(t, completed[0].NodeID)
 }
+
+func TestLifecycleObserver_PanicIsRecoveredWithoutStallingWorkflow(t *testing.T) {
+	rec := &recordedEvents{}
+	var s testsuite.WorkflowTestSuite
+	env := s.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(
+		func(ctx workflow.Context, def WorkflowDefinition, vars map[string]any) (*WorkflowInstance, error) {
+			return runGraphInterpreter(ctx, def, vars, func(ev LifecycleEvent) {
+				if ev.Kind == EventNodeStarted {
+					panic("observer bug")
+				}
+				rec.observe(ev)
+			})
+		},
+		workflow.RegisterOptions{Name: "GraphInterpreterWorkflow"},
+	)
+
+	def := WorkflowDefinition{
+		ID: "panic_observer_flow",
+		Nodes: []Node{
+			{ID: "start", Type: NodeTypeStart},
+			{ID: "end", Type: NodeTypeEnd},
+		},
+		Edges: []Edge{
+			{ID: "e1", SourceID: "start", TargetID: "end"},
+		},
+	}
+
+	acts := &Activities{
+		WorkflowCompletedActivityHandler: func(context.Context, WorkflowCompletion) error { return nil },
+	}
+	env.RegisterActivityWithOptions(acts.WorkflowCompletedActivity, activity.RegisterOptions{Name: "WorkflowCompletedActivity"})
+
+	env.ExecuteWorkflow("GraphInterpreterWorkflow", def, nil)
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+
+	var inst *WorkflowInstance
+	require.NoError(t, env.GetWorkflowResult(&inst))
+	require.Equal(t, StatusCompleted, inst.Status)
+	require.Len(t, rec.byKind(EventWorkflowStarted), 1)
+	require.Len(t, rec.byKind(EventWorkflowCompleted), 1)
+}
