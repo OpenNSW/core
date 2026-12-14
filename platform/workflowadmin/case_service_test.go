@@ -59,7 +59,9 @@ func (f fakeFlows) Flows(_ context.Context, caseID string) ([]caseflow.Flow, err
 	return f.flows[caseID], f.err
 }
 
-const caseRowColumns = "id, name, state, created_at, updated_at"
+const caseRowColumns = "id, name, type, created_by, state, created_at, updated_at"
+
+var caseRowFields = []string{"id", "name", "type", "created_by", "state", "created_at", "updated_at"}
 
 func caseRowQuery() string {
 	return `^` + regexp.QuoteMeta(`SELECT `+caseRowColumns+` FROM cases WHERE id = $1`) + `$`
@@ -72,8 +74,8 @@ func TestCaseService_GetCaseDetail(t *testing.T) {
 	now := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	sqlMock.ExpectQuery(caseRowQuery()).
 		WithArgs("C1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}).
-			AddRow("C1", "Shipment 1", "IN_PROGRESS", now, now))
+		WillReturnRows(sqlmock.NewRows(caseRowFields).
+			AddRow("C1", "Shipment 1", "permit", "user-1", "IN_PROGRESS", now, now))
 
 	taskStore := &MockTaskStore{}
 	tasks := []store.TaskRecord{
@@ -93,7 +95,7 @@ func TestCaseService_GetCaseDetail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
-	if detail.CaseRow != (CaseRow{ID: "C1", Name: "Shipment 1", State: "IN_PROGRESS", CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339)}) {
+	if detail.CaseRow != (CaseRow{ID: "C1", Name: "Shipment 1", Type: "permit", CreatedBy: "user-1", State: "IN_PROGRESS", CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339)}) {
 		t.Errorf("case = %+v", detail.CaseRow)
 	}
 	// SYSTEM filtered out; the remaining task is listed whatever its read roles.
@@ -114,7 +116,7 @@ func TestCaseService_GetCaseDetail_NotFound(t *testing.T) {
 	db, sqlMock := newMockDB(t)
 	sqlMock.ExpectQuery(caseRowQuery()).
 		WithArgs("nope").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}))
+		WillReturnRows(sqlmock.NewRows(caseRowFields))
 
 	svc := NewCaseService(db, &MockTaskStore{}, fakeFlows{}, emptyArtifactSet(t))
 	if _, err := svc.GetCaseDetail(context.Background(), "nope"); !errors.Is(err, ErrCaseNotFound) {
@@ -137,13 +139,13 @@ func TestCaseService_GetCaseDetail_DBError(t *testing.T) {
 	}
 }
 
-// A case with no name has an empty Name.
+// A case with no name, type or creator has them empty.
 func TestCaseService_GetCaseDetail_NoName(t *testing.T) {
 	db, sqlMock := newMockDB(t)
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	sqlMock.ExpectQuery(caseRowQuery()).WithArgs("C1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}).
-			AddRow("C1", nil, "IN_PROGRESS", created, created.Add(time.Hour)))
+		WillReturnRows(sqlmock.NewRows(caseRowFields).
+			AddRow("C1", nil, nil, nil, "IN_PROGRESS", created, created.Add(time.Hour)))
 	taskStore := &MockTaskStore{}
 	taskStore.On("GetTasks", mock.Anything, store.TaskFilter{CaseID: "C1"}).Return([]store.TaskRecord{}, nil)
 
@@ -163,8 +165,8 @@ func TestCaseService_GetCaseDetail_FlowsError(t *testing.T) {
 	now := time.Now()
 	sqlMock.ExpectQuery(caseRowQuery()).
 		WithArgs("C1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}).
-			AddRow("C1", nil, "IN_PROGRESS", now, now))
+		WillReturnRows(sqlmock.NewRows(caseRowFields).
+			AddRow("C1", nil, nil, nil, "IN_PROGRESS", now, now))
 
 	taskStore := &MockTaskStore{}
 	taskStore.On("GetTasks", context.Background(), store.TaskFilter{CaseID: "C1"}).Return([]store.TaskRecord(nil))
@@ -181,8 +183,8 @@ func TestCaseService_GetCaseDetail_TasksError(t *testing.T) {
 	now := time.Now()
 	sqlMock.ExpectQuery(caseRowQuery()).
 		WithArgs("C1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}).
-			AddRow("C1", nil, "IN_PROGRESS", now, now))
+		WillReturnRows(sqlmock.NewRows(caseRowFields).
+			AddRow("C1", nil, nil, nil, "IN_PROGRESS", now, now))
 
 	taskStore := &MockTaskStore{}
 	taskStore.On("GetTasks", context.Background(), store.TaskFilter{CaseID: "C1"}).Return(nil, errors.New("db down"))
@@ -210,8 +212,8 @@ func TestHandler_HandleGetCase(t *testing.T) {
 	now := time.Now()
 	sqlMock.ExpectQuery(caseRowQuery()).
 		WithArgs("C1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}).
-			AddRow("C1", nil, "IN_PROGRESS", now, now))
+		WillReturnRows(sqlmock.NewRows(caseRowFields).
+			AddRow("C1", nil, nil, nil, "IN_PROGRESS", now, now))
 	taskStore := &MockTaskStore{}
 	// The request context carries the auth principal, unlike the CaseService-level tests above.
 	taskStore.On("GetTasks", mock.Anything, store.TaskFilter{CaseID: "C1"}).Return([]store.TaskRecord(nil))
@@ -252,7 +254,7 @@ func TestHandler_HandleGetCase_Unauthenticated(t *testing.T) {
 func TestHandler_HandleGetCase_UnknownCase(t *testing.T) {
 	db, sqlMock := newMockDB(t)
 	sqlMock.ExpectQuery(caseRowQuery()).WithArgs("nope").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "state", "created_at", "updated_at"}))
+		WillReturnRows(sqlmock.NewRows(caseRowFields))
 	cases := NewCaseService(db, &MockTaskStore{}, fakeFlows{}, emptyArtifactSet(t))
 	h := NewHandler(&Service{}, cases, nil, testMaxRequestBytes)
 

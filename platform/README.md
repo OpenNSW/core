@@ -35,7 +35,7 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`payment`](payment/README.md) | Connects `core/payment` to the task engine and to `refid` |
 | [`filefields`](filefields/README.md) | Reads and rewrites the file fields a task's render config declares |
 | [`renderer`](renderer/README.md) | UI projectors for the platform's task types, such as the payment instructions |
-| `caseflow` | Starts and records the workflows (flows) of a long-lived case, including flows another system starts over HTTP |
+| `caseflow` | Creates a long-lived case, and starts and records its workflows (flows), including flows another system starts over HTTP |
 | `caseparty` | Records which organizational unit holds which role on a case |
 | `tasks` | The HTTP handlers of the `core/taskflow` task engine: reading, claiming, saving a draft of and completing a task step |
 | `tasks/readauthz` | Decides whether a caller may read a task, and the claims that shape what they see in it |
@@ -44,7 +44,7 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | [`tasks/extensions/notify`](tasks/extensions/notify/README.md) | A task extension that sends an email or SMS when a workflow step completes |
 | `tasks/systemcaller` | Completes task steps as the system principal, for code in the service itself |
 | `workflowadmin` | The admin view of a deployment's workflows: a workflow's engine state, and resolving or force-parking a step |
-| `agency` | An officer's view of the cases their organizational unit owns, and of the tasks on them their roles can read |
+| `cases` | A caller's view of the cases their organizational unit owns, searchable and filtered by state or a host-defined type, and of the tasks on them for the roles their unit holds there |
 | `profile` | HTTP handler for the authenticated caller's own profile and nested company summary |
 | `profile/company` | Company profiles: a company's name, organizational unit handle, roles and data, and the HTTP handler that lists companies |
 | `profile/user` | User profiles: the record a user gets on first sign-in, keyed by their identity provider ID |
