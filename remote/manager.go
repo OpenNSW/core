@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -41,9 +42,17 @@ type Manager struct {
 	clients        map[string]*Client
 	authenticators map[string]auth.Authenticator
 
-	// logger is set once by NewManager and never changed, so it is read without mu.
-	logger *slog.Logger
+	// logger, transportWrapper, and onAuthError are set once by NewManager and
+	// never changed, so they are read without mu.
+	logger           *slog.Logger
+	transportWrapper ManagerTransportWrapper
+	onAuthError      func(serviceID string, err error)
 }
+
+// ManagerTransportWrapper wraps the underlying http.RoundTripper for the
+// named service (for example to attach tracing or metrics tagged with
+// serviceID). base is never nil.
+type ManagerTransportWrapper func(serviceID string, base http.RoundTripper) http.RoundTripper
 
 // ManagerOption configures a Manager.
 type ManagerOption func(*Manager)
@@ -56,6 +65,27 @@ func WithManagerLogger(logger *slog.Logger) ManagerOption {
 	return func(m *Manager) {
 		if logger != nil {
 			m.logger = logger
+		}
+	}
+}
+
+// WithManagerTransportWrapper wraps the underlying HTTP transport of every
+// service client (and OAuth2 token client) built by the manager, passing the
+// service's logical ID. Per-service TLS settings and timeouts are preserved.
+func WithManagerTransportWrapper(wrap ManagerTransportWrapper) ManagerOption {
+	return func(m *Manager) {
+		if wrap != nil {
+			m.transportWrapper = wrap
+		}
+	}
+}
+
+// WithManagerAuthErrorObserver registers a callback invoked whenever an
+// authenticator (such as OAuth2) fails to fetch a token for a service.
+func WithManagerAuthErrorObserver(fn func(serviceID string, err error)) ManagerOption {
+	return func(m *Manager) {
+		if fn != nil {
+			m.onAuthError = fn
 		}
 	}
 }
@@ -90,8 +120,21 @@ func (m *Manager) SetServices(services ...ServiceConfig) error {
 		// type, missing settings, reserved endpoint params) fails loud at
 		// startup rather than on the first request.
 		if cfg.Auth != nil {
-			authenticator, err := auth.Build(*cfg.Auth,
-				auth.WithLogger(m.logger.With(obs.AttrService, cfg.ID)))
+			serviceID := cfg.ID
+			authOpts := []auth.BuildOption{
+				auth.WithLogger(m.logger.With(obs.AttrService, serviceID)),
+			}
+			if m.onAuthError != nil {
+				authOpts = append(authOpts, auth.WithTokenErrorObserver(func(err error) {
+					m.onAuthError(serviceID, err)
+				}))
+			}
+			if m.transportWrapper != nil {
+				authOpts = append(authOpts, auth.WithTransportWrapper(func(base http.RoundTripper) http.RoundTripper {
+					return m.transportWrapper(serviceID, base)
+				}))
+			}
+			authenticator, err := auth.Build(*cfg.Auth, authOpts...)
 			if err != nil {
 				return fmt.Errorf("remote: failed to configure auth for service %q: %w", cfg.ID, err)
 			}
@@ -180,6 +223,13 @@ func (m *Manager) GetClient(id string) (*Client, error) {
 	// and rotated material is picked up by new connections without a restart.
 	if cfg.TLS != nil {
 		opts = append(opts, WithClientCertificateFiles(cfg.TLS.ClientCertFile, cfg.TLS.ClientKeyFile))
+	}
+
+	if m.transportWrapper != nil {
+		serviceID := id
+		opts = append(opts, WithTransportWrapper(func(base http.RoundTripper) http.RoundTripper {
+			return m.transportWrapper(serviceID, base)
+		}))
 	}
 
 	newClient := NewClient(cfg.URL, opts...)
