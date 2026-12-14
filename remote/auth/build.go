@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 )
 
 // Type names a built-in authentication strategy.
@@ -40,7 +41,9 @@ type authConfig interface {
 
 // buildOptions carries the settings Build applies to whichever strategy it builds.
 type buildOptions struct {
-	logger *slog.Logger
+	logger           *slog.Logger
+	onTokenError     func(error)
+	transportWrapper func(http.RoundTripper) http.RoundTripper
 }
 
 // BuildOption configures Build.
@@ -51,6 +54,23 @@ type BuildOption func(*buildOptions)
 func WithLogger(logger *slog.Logger) BuildOption {
 	return func(o *buildOptions) {
 		o.logger = logger
+	}
+}
+
+// WithTokenErrorObserver registers a callback invoked whenever an authenticator
+// fails to fetch a token (oauth2). Strategies that do not fetch tokens ignore it.
+func WithTokenErrorObserver(fn func(error)) BuildOption {
+	return func(o *buildOptions) {
+		o.onTokenError = fn
+	}
+}
+
+// WithTransportWrapper wraps the underlying http.RoundTripper used by an
+// authenticator that makes HTTP token requests (oauth2). Strategies that make
+// no HTTP calls ignore it.
+func WithTransportWrapper(wrap func(http.RoundTripper) http.RoundTripper) BuildOption {
+	return func(o *buildOptions) {
+		o.transportWrapper = wrap
 	}
 }
 
