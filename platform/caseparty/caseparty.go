@@ -15,6 +15,7 @@ package caseparty
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -126,4 +127,21 @@ func (r *Repository) RolesOf(ctx context.Context, caseID string, parties ...Ref)
 		return nil, fmt.Errorf("caseparty: roles on case %s: %w", caseID, err)
 	}
 	return roles, nil
+}
+
+// HolderOf returns the party that holds role on the case, or nil when none does, including
+// when the case does not exist. A role has at most one holder (case_parties' key is the case
+// and the role).
+func (r *Repository) HolderOf(ctx context.Context, caseID, role string) (*Ref, error) {
+	var ref Ref
+	err := r.db.QueryRowContext(ctx,
+		`SELECT party_type, party_id FROM case_parties WHERE case_id = $1 AND role = $2`, caseID, role,
+	).Scan(&ref.Type, &ref.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("caseparty: holder of %q on case %s: %w", role, caseID, err)
+	}
+	return &ref, nil
 }
