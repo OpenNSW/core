@@ -170,6 +170,19 @@ Keep in mind:
 - **Only `traceparent` is read.** `X-Trace-ID` is a response header; a request's
   `X-Trace-ID` is ignored.
 
+### Skipping spans for specific routes
+
+Pass `WithSkipTracesFunc` to `Handler` to skip server spans for noisy routes
+(such as readiness probes) while keeping HTTP server metrics:
+
+```go
+handler := tel.Handler("my-service", mux,
+    telemetry.WithSkipTracesFunc(func(r *http.Request) bool {
+        return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/health"
+    }),
+)
+```
+
 ### Middleware and `http.route`
 
 Make `Handler` the outermost layer, so other middleware runs inside the span
