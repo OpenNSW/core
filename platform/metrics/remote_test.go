@@ -140,6 +140,48 @@ func TestNewRemoteTransportWrapper_RecordsTransportError(t *testing.T) {
 	require.True(t, sawTransportErr)
 }
 
+func TestNewRemoteTransportWrapper_NormalizesEmptyMethodAndNilResponse(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(t.Context()) })
+
+	wrapper, err := NewRemoteTransportWrapper(mp, nil)
+	require.NoError(t, err)
+
+	rt := wrapper("service-c", roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, nil
+	}))
+
+	req, err := http.NewRequestWithContext(context.Background(), "", "https://service-c.example/ping", nil)
+	require.NoError(t, err)
+	req.Method = ""
+
+	resp, err := rt.RoundTrip(req)
+	require.Nil(t, resp)
+	require.NoError(t, err)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+
+	var found bool
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "nsw.remote.requests" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				if remoteAttrString(dp.Attributes, "remote.service") == "service-c" &&
+					remoteAttrString(dp.Attributes, "http.request.method") == http.MethodGet &&
+					remoteAttrString(dp.Attributes, "outcome") == "transport_error" {
+					found = true
+					require.Equal(t, int64(1), dp.Value)
+				}
+			}
+		}
+	}
+	require.True(t, found)
+}
+
 func TestNewRemoteAuthErrorObserver_RecordsServiceErrorsAndNilProvider(t *testing.T) {
 	noopObs, err := NewRemoteAuthErrorObserver(nil)
 	require.NoError(t, err)

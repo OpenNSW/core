@@ -75,11 +75,16 @@ func NewRemoteTransportWrapper(
 			resp, err := base.RoundTrip(req)
 			dur := time.Since(start).Seconds()
 
+			method := req.Method
+			if method == "" {
+				method = http.MethodGet
+			}
+
 			attrs := []attribute.KeyValue{
 				serviceAttr,
-				attribute.String("http.request.method", req.Method),
+				attribute.String("http.request.method", method),
 			}
-			if err != nil {
+			if err != nil || resp == nil {
 				attrs = append(attrs, attribute.String("outcome", "transport_error"))
 			} else {
 				attrs = append(attrs,

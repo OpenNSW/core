@@ -14,7 +14,7 @@ require (
 	github.com/OpenNSW/core/pagination v0.1.0
 	github.com/OpenNSW/core/payment v0.6.0
 	github.com/OpenNSW/core/refid v0.5.0
-	github.com/OpenNSW/core/remote v0.9.1-0.20261214082403-30e2e048d153
+	github.com/OpenNSW/core/remote v0.9.1-0.20261214110025-f8364bdf1042
 	github.com/OpenNSW/core/shared v0.4.0
 	github.com/OpenNSW/core/storage v0.5.0
 	github.com/OpenNSW/core/uiprojector v0.3.0
