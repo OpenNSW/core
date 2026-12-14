@@ -20,14 +20,12 @@ github.com/OpenNSW/core/payment v0.6.0 h1:z5/MA9qUUxToEgECDHO6BhkDMBI0w9G0vhtTY8
 github.com/OpenNSW/core/payment v0.6.0/go.mod h1:7UWYN+iinloF6pNDM6D6e9/+1mEwaqYuxv8tw8m42zg=
 github.com/OpenNSW/core/refid v0.5.0 h1:dEOimyV5tHrlmF+9RFMwH/MwPd9aKT0AkDm3JUc07mo=
 github.com/OpenNSW/core/refid v0.5.0/go.mod h1:XAsH8UTKJU4Zu6d9WcqBUP21xqmi8afqxAOH9T2pph4=
-github.com/OpenNSW/core/remote v0.9.1-0.20261208164244-e61e886d80af h1:odjNmHJPuUKWEd1Sr5vqx4zSPZatVOeveAP3yQ1elNI=
-github.com/OpenNSW/core/remote v0.9.1-0.20261208164244-e61e886d80af/go.mod h1:Xe/ZHyOPiqCFXaJhrhmve47fOqQKNr7ITbKT3JYyC+0=
+github.com/OpenNSW/core/remote v0.9.1-0.20261214082403-30e2e048d153 h1:B+LRFRCjJG2gd6oHFYhLx5Jtu30JfFwi4fBYL34//KE=
+github.com/OpenNSW/core/remote v0.9.1-0.20261214082403-30e2e048d153/go.mod h1:Xe/ZHyOPiqCFXaJhrhmve47fOqQKNr7ITbKT3JYyC+0=
 github.com/OpenNSW/core/shared v0.4.0 h1:jk+nuMkp6EVk/mKPwpNZJZyMcbT8wzxhi4leQHlUuKk=
 github.com/OpenNSW/core/shared v0.4.0/go.mod h1:Lgh13h6agGl6WFR9i1W0iaUUky7wC0uLJrVc+FRRtMU=
 github.com/OpenNSW/core/storage v0.5.0 h1:dLFztXW8jKBnqt+4jUSCdFltW/GBCzNX4RPRl2vpCaU=
 github.com/OpenNSW/core/storage v0.5.0/go.mod h1:ZBWInmdTpu6E5Hgdu4r0UO0lq8r9CI4c59NtiT94wls=
-github.com/OpenNSW/core/trace v0.2.0 h1:C0ngf3m03oySzYvdpQNG+D+dsGs9+n5zWugoyMmWnlg=
-github.com/OpenNSW/core/trace v0.2.0/go.mod h1:b3qhByzXWqepa+5NOYpqIZILwv4OuhACLHCh/eRdWRo=
 github.com/OpenNSW/core/uiprojector v0.3.0 h1:TRp0+TCcq+9eGMU0KPf0a2idHVE/xjVoFgy5Nf/pqZM=
 github.com/OpenNSW/core/uiprojector v0.3.0/go.mod h1:wWmdAkD71gPcDwaPyH/9BY0IbbqWFXoR/UkgssSxwh0=
 github.com/aws/aws-sdk-go-v2 v1.48.2 h1:TDS0/5Z/UjdvmB0jg+8j6a80n5OCRyvrn3aOtZ6z0M4=
