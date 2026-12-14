@@ -65,6 +65,30 @@ func TestServiceGetNotOwned(t *testing.T) {
 	}
 }
 
+// roleless is a CaseRepository that returns every case with no roles, breaking its
+// contract.
+type roleless struct{ fakeCaseRepo }
+
+func (roleless) GetCase(_ context.Context, _ Owner, id string) (*Case, []string, error) {
+	return &Case{ID: id}, nil, nil
+}
+
+// A case returned with no roles is not found, and its tasks are not read: an empty role
+// filter would list every task on the case.
+func TestServiceGetRefusesACaseWithNoRoles(t *testing.T) {
+	var filters []store.TaskFilter
+	tasks := fakeTasks{filters: &filters, tasks: []store.TaskRecord{
+		{TaskID: "n1", CaseID: "C1", ReadRoles: []string{"auditor"}, TaskType: "AUDIT"},
+	}}
+	svc := NewService(roleless{}, tasks, newSet(t, nil, nil))
+	if _, err := svc.Get(context.Background(), officers, "C1"); !errors.Is(err, ErrCaseNotFound) {
+		t.Fatalf("err = %v, want ErrCaseNotFound", err)
+	}
+	if len(filters) != 0 {
+		t.Errorf("tasks read with %+v, want none", filters)
+	}
+}
+
 func TestServiceGetFailsWhenTheTasksCannotBeRead(t *testing.T) {
 	boom := errors.New("db down")
 	repo := fakeCaseRepo{

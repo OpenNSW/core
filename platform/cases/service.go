@@ -22,7 +22,8 @@ import (
 
 // TaskLister is the narrow surface Service needs from the task store: the tasks of a case
 // whose task templates list, in read.roles, one of the given roles. core's task store
-// satisfies it. Service never asks with no roles, which would list every task of the case.
+// satisfies it. Service never asks with no roles, which would list every task of the case:
+// Get refuses a case its CaseRepository returns with none.
 type TaskLister interface {
 	// A non-nil error means the tasks could not be read, not that there are none.
 	GetTasks(ctx context.Context, filter store.TaskFilter) ([]store.TaskRecord, error)
@@ -77,11 +78,15 @@ func (s *Service) List(ctx context.Context, owner Owner, filter ListFilter, offs
 
 // Get returns case id if owner owns it, else ErrCaseNotFound, as for a case that does not
 // exist. Its tasks are listed only for the roles in which owner's OU holds the case, not
-// every role owner holds.
+// every role owner holds. A case the repository returns with no roles is ErrCaseNotFound
+// too, since listing its tasks with no roles would list all of them.
 func (s *Service) Get(ctx context.Context, owner Owner, id string) (*Detail, error) {
 	c, roles, err := s.repo.GetCase(ctx, owner, id)
 	if err != nil {
 		return nil, err
+	}
+	if len(roles) == 0 {
+		return nil, ErrCaseNotFound
 	}
 	// Every flow on the case files its tasks under the case ID.
 	records, err := s.tasks.GetTasks(ctx, store.TaskFilter{CaseID: id, Roles: roles})
