@@ -5,6 +5,7 @@ package systemlog
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,8 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/OpenNSW/core/trace"
-	"github.com/OpenNSW/core/trace/logging"
+	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/OpenNSW/core/platform/authn"
 	"github.com/OpenNSW/core/platform/securitylog"
@@ -434,20 +434,49 @@ func TestMiddlewareLogsSwitchingProtocols(t *testing.T) {
 	assertEqual(t, "status", line["status"], float64(http.StatusSwitchingProtocols))
 }
 
+type traceIDHandler struct {
+	slog.Handler
+}
+
+func (h traceIDHandler) Handle(ctx context.Context, r slog.Record) error {
+	if sc := oteltrace.SpanContextFromContext(ctx); sc.HasTraceID() {
+		r = r.Clone()
+		r.AddAttrs(slog.String("trace_id", sc.TraceID().String()))
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h traceIDHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return traceIDHandler{Handler: h.Handler.WithAttrs(attrs)}
+}
+
+func (h traceIDHandler) WithGroup(name string) slog.Handler {
+	return traceIDHandler{Handler: h.Handler.WithGroup(name)}
+}
+
 func TestMiddlewareCarriesTraceID(t *testing.T) {
 	var buf bytes.Buffer
-	logger := slog.New(logging.NewHandler(slog.NewJSONHandler(&buf, nil)))
+	logger := slog.New(traceIDHandler{Handler: slog.NewJSONHandler(&buf, nil)})
 
-	h := trace.TraceMiddleware(Middleware(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	traceID, err := oteltrace.TraceIDFromHex("0102030405060708090a0b0c0d0e0f10")
+	if err != nil {
+		t.Fatalf("parse trace ID: %v", err)
+	}
+	spanCtx := oteltrace.NewSpanContext(oteltrace.SpanContextConfig{
+		TraceID: traceID,
+		SpanID:  oteltrace.SpanID{1},
+	})
+
+	h := Middleware(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	})))
+	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/abc", nil)
-	req.Header.Set("X-Trace-ID", "trace-abc")
+	req = req.WithContext(oteltrace.ContextWithSpanContext(req.Context(), spanCtx))
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
 	line := decodeLine(t, buf.Bytes())
-	assertEqual(t, "traceId", line["traceId"], "trace-abc")
+	assertEqual(t, "trace_id", line["trace_id"], traceID.String())
 	assertEqual(t, "callerKind", line["callerKind"], "anonymous")
 	assertEqual(t, "status", line["status"], float64(http.StatusNoContent))
 }
