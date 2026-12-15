@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -303,6 +304,40 @@ func TestAttributesThatAreNotObjects(t *testing.T) {
 		_, _, err := repo.GetCase(context.Background(), officers, "C1")
 		if err == nil || errors.Is(err, ErrCaseNotFound) || !strings.Contains(err.Error(), "case C1: attributes") {
 			t.Fatalf("err = %v, want one naming case C1's attributes", err)
+		}
+	})
+}
+
+// A number keeps its text, so an integer above 2^53 is not rounded and one beyond
+// float64's range, which jsonb stores, does not fail the read.
+func TestAttributesKeepTheirNumbersExact(t *testing.T) {
+	const raw = `{"big":9007199254740993,"huge":1e400,"small":7}`
+	want := map[string]any{"big": json.Number("9007199254740993"), "huge": json.Number("1e400"), "small": json.Number("7")}
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	t.Run("list", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT cases.id`).WillReturnRows(sqlmock.NewRows(listColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(raw)))
+		cases, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20)
+		if err != nil || len(cases) != 1 || !reflect.DeepEqual(cases[0].Attributes, want) {
+			t.Fatalf("cases = %+v, err = %v, want attributes %v", cases, err, want)
+		}
+	})
+	t.Run("get", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`WHERE cases.id`).WillReturnRows(sqlmock.NewRows(getColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(raw), "officer"))
+		c, _, err := repo.GetCase(context.Background(), officers, "C1")
+		if err != nil || !reflect.DeepEqual(c.Attributes, want) {
+			t.Fatalf("case = %+v, err = %v, want attributes %v", c, err, want)
+		}
+	})
+	// The response carries the numbers as they were stored.
+	t.Run("response", func(t *testing.T) {
+		out, err := json.Marshal(want)
+		if err != nil || string(out) != `{"big":9007199254740993,"huge":1e400,"small":7}` {
+			t.Fatalf("json = %s, err = %v", out, err)
 		}
 	})
 }

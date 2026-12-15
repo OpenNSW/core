@@ -4,6 +4,7 @@
 package cases
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,7 +27,8 @@ type Case struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	// Attributes are the case's cases.attributes: values about the case that the systems
-	// its flows run on may see, such as the trader company's name. Never nil.
+	// its flows run on may see, such as the trader company's name. Never nil. A number is a
+	// json.Number, exactly as stored.
 	Attributes map[string]any
 }
 
@@ -70,13 +72,17 @@ func NewCaseRepository(db *sql.DB) CaseRepository {
 const caseColumns = `cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at, cases.attributes`
 
 // decodeAttributes reads a cases.attributes value. The column is a JSON object (its CHECK
-// constraint says so); NULL and null are an empty map.
+// constraint says so); NULL and null are an empty map. A number is a json.Number, which
+// keeps its text: a float64 would round an integer above 2^53 and reject one beyond its
+// range, such as 1e400, that jsonb stores.
 func decodeAttributes(raw []byte) (map[string]any, error) {
 	attributes := map[string]any{}
 	if len(raw) == 0 {
 		return attributes, nil
 	}
-	if err := json.Unmarshal(raw, &attributes); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&attributes); err != nil {
 		return nil, err
 	}
 	// JSON null decodes to a nil map.
