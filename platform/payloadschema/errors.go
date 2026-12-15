@@ -25,7 +25,7 @@ var ErrInvalidPayload = errors.New("payload schema: invalid payload")
 // Violation is one way a submission fails its form: Path is a JSON Pointer
 // into the submitted payload, "" for the payload as a whole. Violations are
 // logged, not returned to the caller, and Message names the failing rule
-// without echoing the submitted value, so what a trader typed stays out of
+// without echoing the submitted value, so what a user typed stays out of
 // the logs.
 type Violation struct {
 	Path    string

@@ -306,7 +306,7 @@ func refused(s *jsonschema.Schema) []refusedPart {
 // draft-07 or older, has a $ref next to a default or a keyword that holds a
 // readOnly. Those drafts say to ignore every keyword beside $ref (JSON Schema
 // Core draft-07, section 8.3), and the library drops most of them, including
-// properties, allOf and default, but the trader app's Ajv keeps them: a
+// properties, allOf and default, but JSON Forms' Ajv keeps them: a
 // readOnly or a default the check needs would be lost without a word. A form
 // without readOnly values is not checked, since the check needs nothing from
 // it.
