@@ -108,7 +108,7 @@ func requestBy(p *authn.Principal, target string, id string) *http.Request {
 	return r
 }
 
-// caseFixture is case C1, of type permit, with a traderCompany and an internal attribute, which office-a's OU holds as officer, with
+// caseFixture is case C1, of type permit, with an applicant and an internal attribute, which office-a's OU holds as officer, with
 // tasks of several roles.
 type caseFixture struct {
 	handler     *CaseHandler
@@ -125,7 +125,7 @@ func newCaseFixture(t *testing.T) caseFixture {
 	var listFilters []ListFilter
 	repo := fakeCaseRepo{
 		cases: map[string]Case{"C1": {ID: "C1", Type: &kind, State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now,
-			Attributes: map[string]any{"traderCompany": map[string]any{"name": "Acme Tea"}, "internal": "x"}}},
+			Attributes: map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}, "internal": "x"}}},
 		owners:  map[string]Owner{"C1": {OUHandle: "office-a", Roles: []string{"officer"}}},
 		filters: &listFilters,
 	}
@@ -415,9 +415,9 @@ func TestCaseHandlerReturnsNoAttributesByDefault(t *testing.T) {
 func TestCaseHandlerReturnsTheNamedAttributes(t *testing.T) {
 	f := newCaseFixture(t)
 	h := NewCaseHandler(NewService(f.repo, f.tasks, newSet(t, nil, nil)),
-		map[string]string{"officer": "Officer"}, WithAttributes("traderCompany", "absent"))
+		map[string]string{"officer": "Officer"}, WithAttributes("applicant", "absent"))
 	list, detail, listHas, detailHas := attributesOf(t, h)
-	want := map[string]any{"traderCompany": map[string]any{"name": "Acme Tea"}}
+	want := map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}}
 	if !listHas || !reflect.DeepEqual(list, want) {
 		t.Errorf("list attributes = %v, want %v", list, want)
 	}

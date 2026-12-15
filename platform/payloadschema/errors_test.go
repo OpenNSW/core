@@ -117,7 +117,7 @@ func TestViolations_KeepSubmittedValuesOut(t *testing.T) {
 		"type": "object",
 		"properties": {
 			"email": {"type": "string", "format": "email"},
-			"nic": {"type": "string", "pattern": "^[0-9]{9}[VX]$"},
+			"code": {"type": "string", "pattern": "^[A-Z]{2}[0-9]{4}$"},
 			"weight": {"type": "number", "minimum": 0},
 			"count": {"type": "number", "maximum": 10},
 			"value": {"type": "number", "exclusiveMinimum": 0.5},
@@ -128,7 +128,7 @@ func TestViolations_KeepSubmittedValuesOut(t *testing.T) {
 	}`
 	const payload = `{
 		"email": "secret-mail@localhost",
-		"nic": "SECRET-NIC",
+		"code": "SECRET-CODE",
 		"weight": -7777,
 		"count": 8888,
 		"value": 0.25,
@@ -138,7 +138,7 @@ func TestViolations_KeepSubmittedValuesOut(t *testing.T) {
 	}`
 	want := map[string]string{
 		"/email":   "not a valid email",
-		"/nic":     `does not match pattern "^[0-9]{9}[VX]$"`,
+		"/code":    `does not match pattern "^[A-Z]{2}[0-9]{4}$"`,
 		"/weight":  "must be >= 0",
 		"/count":   "must be <= 10",
 		"/value":   "must be > 0.5",
@@ -150,7 +150,7 @@ func TestViolations_KeepSubmittedValuesOut(t *testing.T) {
 
 	got := map[string]string{}
 	for _, v := range violationsOf(t, schema, payload) {
-		for _, secret := range []string{"secret-mail", "SECRET-NIC", "7777", "8888", "0.25", "9999", "SECRET-EXTRA"} {
+		for _, secret := range []string{"secret-mail", "SECRET-CODE", "7777", "8888", "0.25", "9999", "SECRET-EXTRA"} {
 			if strings.Contains(v.Message, secret) {
 				t.Errorf("%s: message %q echoes the submitted value %q", v.Path, v.Message, secret)
 			}
