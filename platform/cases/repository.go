@@ -6,6 +6,7 @@ package cases
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -24,6 +25,9 @@ type Case struct {
 	State     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Attributes are the case's cases.attributes: values about the case that the systems
+	// its flows run on may see, such as the trader company's name. Never nil.
+	Attributes map[string]any
 }
 
 // Owner is who reads a case: an OU, by its handle, in any of a set of catalog roles. A
@@ -63,7 +67,24 @@ func NewCaseRepository(db *sql.DB) CaseRepository {
 	return &repository{db: db}
 }
 
-const caseColumns = `cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at`
+const caseColumns = `cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at, cases.attributes`
+
+// decodeAttributes reads a cases.attributes value. The column is a JSON object (its CHECK
+// constraint says so); NULL and null are an empty map.
+func decodeAttributes(raw []byte) (map[string]any, error) {
+	attributes := map[string]any{}
+	if len(raw) == 0 {
+		return attributes, nil
+	}
+	if err := json.Unmarshal(raw, &attributes); err != nil {
+		return nil, err
+	}
+	// JSON null decodes to a nil map.
+	if attributes == nil {
+		attributes = map[string]any{}
+	}
+	return attributes, nil
+}
 
 // rolePlaceholders returns "$first,$first+1,..." for roles, and roles as arguments.
 func rolePlaceholders(first int, roles []string) (string, []any) {
@@ -143,8 +164,12 @@ func (r *repository) ListCases(ctx context.Context, owner Owner, filter ListFilt
 	cases := []Case{}
 	for rows.Next() {
 		var c Case
-		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.State, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		var attributes []byte
+		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.State, &c.CreatedAt, &c.UpdatedAt, &attributes); err != nil {
 			return nil, 0, err
+		}
+		if c.Attributes, err = decodeAttributes(attributes); err != nil {
+			return nil, 0, fmt.Errorf("case %s: attributes: %w", c.ID, err)
 		}
 		cases = append(cases, c)
 	}
@@ -178,11 +203,16 @@ func (r *repository) GetCase(ctx context.Context, owner Owner, id string) (*Case
 	held := []string{}
 	for rows.Next() {
 		var row Case
+		var attributes []byte
 		var role string
-		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.State, &row.CreatedAt, &row.UpdatedAt, &role); err != nil {
+		if err := rows.Scan(&row.ID, &row.Name, &row.Type, &row.State, &row.CreatedAt, &row.UpdatedAt, &attributes, &role); err != nil {
 			return nil, nil, err
 		}
+		// The case's columns repeat on every role's row; the first one is read.
 		if c == nil {
+			if row.Attributes, err = decodeAttributes(attributes); err != nil {
+				return nil, nil, fmt.Errorf("case %s: attributes: %w", row.ID, err)
+			}
 			c = &row
 		}
 		held = append(held, role)

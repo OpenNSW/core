@@ -108,7 +108,7 @@ func requestBy(p *authn.Principal, target string, id string) *http.Request {
 	return r
 }
 
-// caseFixture is case C1, of type permit, which office-a's OU holds as officer, with
+// caseFixture is case C1, of type permit, with a traderCompany and an internal attribute, which office-a's OU holds as officer, with
 // tasks of several roles.
 type caseFixture struct {
 	handler     *CaseHandler
@@ -124,7 +124,8 @@ func newCaseFixture(t *testing.T) caseFixture {
 	kind := "permit"
 	var listFilters []ListFilter
 	repo := fakeCaseRepo{
-		cases:   map[string]Case{"C1": {ID: "C1", Type: &kind, State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now}},
+		cases: map[string]Case{"C1": {ID: "C1", Type: &kind, State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now,
+			Attributes: map[string]any{"traderCompany": map[string]any{"name": "Acme Tea"}, "internal": "x"}}},
 		owners:  map[string]Owner{"C1": {OUHandle: "office-a", Roles: []string{"officer"}}},
 		filters: &listFilters,
 	}
@@ -375,5 +376,62 @@ func TestCaseHandlerEmptyTokenRole(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("roles %q: status = %d, want 403", roles, rec.Code)
 		}
+	}
+}
+
+// attributesOf returns the "attributes" of the first item of a list response, and of a
+// detail response, as raw JSON values: nil when the response has no such key.
+func attributesOf(t *testing.T, h *CaseHandler) (list, detail map[string]any, listHas, detailHas bool) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.HandleListCases(rec, requestBy(officer("Officer"), "/api/v1/cases", ""))
+	var page struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || len(page.Items) != 1 {
+		t.Fatalf("list: status = %d, body %s", rec.Code, rec.Body)
+	}
+	listAttrs, listHas := page.Items[0]["attributes"].(map[string]any)
+
+	rec = httptest.NewRecorder()
+	h.HandleGetCase(rec, requestBy(officer("Officer"), "/api/v1/cases/C1", "C1"))
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("detail: status = %d, body %s", rec.Code, rec.Body)
+	}
+	detailAttrs, detailHas := body["attributes"].(map[string]any)
+	return listAttrs, detailAttrs, listHas, detailHas
+}
+
+// A handler returns no attributes unless its host names the keys.
+func TestCaseHandlerReturnsNoAttributesByDefault(t *testing.T) {
+	_, _, listHas, detailHas := attributesOf(t, newCaseFixture(t).handler)
+	if listHas || detailHas {
+		t.Errorf("attributes returned without WithAttributes: list %t, detail %t", listHas, detailHas)
+	}
+}
+
+// Only the named keys are returned, whole, in the list and in the detail.
+func TestCaseHandlerReturnsTheNamedAttributes(t *testing.T) {
+	f := newCaseFixture(t)
+	h := NewCaseHandler(NewService(f.repo, f.tasks, newSet(t, nil, nil)),
+		map[string]string{"officer": "Officer"}, WithAttributes("traderCompany", "absent"))
+	list, detail, listHas, detailHas := attributesOf(t, h)
+	want := map[string]any{"traderCompany": map[string]any{"name": "Acme Tea"}}
+	if !listHas || !reflect.DeepEqual(list, want) {
+		t.Errorf("list attributes = %v, want %v", list, want)
+	}
+	if !detailHas || !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail attributes = %v, want %v", detail, want)
+	}
+}
+
+// A case with none of the named keys has no attributes in the response.
+func TestCaseHandlerLeavesOutAttributesTheCaseLacks(t *testing.T) {
+	f := newCaseFixture(t)
+	h := NewCaseHandler(NewService(f.repo, f.tasks, newSet(t, nil, nil)),
+		map[string]string{"officer": "Officer"}, WithAttributes("absent"))
+	if _, _, listHas, detailHas := attributesOf(t, h); listHas || detailHas {
+		t.Errorf("attributes returned for a case without them: list %t, detail %t", listHas, detailHas)
 	}
 }
