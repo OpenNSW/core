@@ -1,13 +1,13 @@
 # Payload schema validation extension
 
 A `PRE_RESUME` task extension that checks a step submission against the JSON Schema of
-the form the user filled in. The trader app already validates every form in the
-browser; this extension applies the same schema on the server, so a call that skips the
+the form the user filled in. Forms are already validated in the browser, by JSON Forms'
+Ajv; this extension applies the same schema on the server, so a call that skips the
 browser is held to the same rules.
 
 It runs wherever core runs `PRE_RESUME` extensions for a step that lists it: submissions
-(`POST /api/v1/tasks/{id}/steps/{stepId}`), callbacks (`POST /api/v1/callbacks/{token}`)
-and draft saves (`PUT /api/v1/tasks/{id}/steps/{stepId}/draft`).
+(`tasks.HTTPHandler.HandleCompleteTaskStep`), callbacks (`HandleCompleteTaskStepByToken`)
+and draft saves (`HandleSaveDraft`).
 
 ## Enabling it on a step
 
@@ -16,17 +16,17 @@ List the extension on the step template, naming the form a submission must match
 
 ```json
 {
-  "id": "npqs-application-review--officer-review",
+  "id": "application-review--officer-review",
   "task_type": "USER_INPUT",
   "output_namespace": "reviewform",
   "plugin_properties": {
-    "user_jsonforms_id": "npqs-apply-phyto-cert--reviewer-form"
+    "user_jsonforms_id": "application-review--reviewer-form"
   },
   "extensions": [
     {
       "id": "payload_schema",
       "phase": "PRE_RESUME",
-      "properties": { "form": "npqs-apply-phyto-cert--reviewer-form" }
+      "properties": { "form": "application-review--reviewer-form" }
     }
   ]
 }
@@ -42,8 +42,7 @@ that step, so the artifacts must not list it before a release that has it is dep
 ## What it checks
 
 The submission, without core's system keys (those prefixed `__`, such as `__command`), is
-validated against the form's `schema`, read the way the trader app's Ajv instance reads
-it:
+validated against the form's `schema`, read the way JSON Forms' Ajv instance reads it:
 
 - draft-07 when the schema declares no `$schema`;
 - formats asserted, with ajv-formats' rules for `time` (timezone optional) and `email`
@@ -67,7 +66,7 @@ task data, which core fills when the step starts and replaces with a draft or a
 submission.
 
 - **A single value:** one the step stores comes back unchanged; one it doesn't is left
-  out, or sent as its schema `default`, which the trader app fills in by itself. A list
+  out, or sent as its schema `default`, which the browser fills in by itself. A list
   or object marked `readOnly` as a whole comes back exactly as stored.
 - **A list whose rows hold read-only values:** rows pair with the stored rows by those
   values, in any order, taking a missing one as its default on both sides; paired rows
@@ -87,7 +86,7 @@ which the library drops; a `readOnly` beside a `$ref` is kept.
 
 ### File fields (`x-file`)
 
-A file field is one the trader app's file control renders: one file
+A file field is one ui-packages' file control renders: one file
 (`{"type": "string", "format": "file"}`) or a list of them (`{"type": "array", "items":
 {"type": "string", "format": "file"}}`). Its `x-file` rules are checked against the stored
 values the submission carries, wherever the schema applies to the field, in list rows and
@@ -102,13 +101,13 @@ conditional parts too. Nothing is looked up in storage:
 ```
 
 - **An empty value names no file** and fails with `empty value instead of a file`; the
-  trader app drops a field that holds no file rather than sending `""`.
+  file control drops a field that holds no file rather than sending `""`.
 - **`accept`** is matched as the file control matches a file's name, against the stored
   value: `*` and `*/*` take any file, and `.<ext>` a value that ends with it, in any case.
   The value ends with the file's extension, which storage matched to its type on upload:
-  on TNSW it is the storage key, and on an agency the owning service's reference, which
-  carries the extension too. An entry that names a type (`image/*`, `application/pdf`)
-  matches nothing, as the value doesn't carry the type.
+  a storage key carries it, and so does a reference from the service that holds the
+  file. An entry that names a type (`image/*`, `application/pdf`) matches nothing, as
+  the value doesn't carry the type.
 - **`maxFiles`** is the most files a list may hold.
 - **Read-only values aren't checked.** A value the read-only check holds (one whose
   schemas, or those of a value holding it, mark it `readOnly`) must come back as the step

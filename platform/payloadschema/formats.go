@@ -14,7 +14,7 @@ import (
 	"golang.org/x/text/message"
 )
 
-// ajvFormats are the formats on which this library and the trader app's
+// ajvFormats are the formats on which this library and JSON Forms'
 // ajv-formats (2.1.1, "full" mode) disagree, defined as ajv-formats defines
 // them, so the server accepts exactly what the browser does. Formats the two
 // agree on, such as "date", keep this library's definition.
@@ -24,7 +24,7 @@ var ajvFormats = []*jsonschema.Format{
 }
 
 // ajvTime is ajv-formats' TIME: the timezone is optional, so "10:00:00", which
-// the trader app sends, is valid. This library requires one.
+// the browser sends, is valid. This library requires one.
 var ajvTime = regexp.MustCompile(`(?i)^(\d\d):(\d\d):(\d\d)(\.\d+)?(z|[+-]\d\d(?::?\d\d)?)?$`)
 
 // validateTime ports ajv-formats' time(str) with no timezone required: any
