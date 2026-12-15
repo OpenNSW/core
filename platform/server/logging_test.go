@@ -18,6 +18,8 @@ import (
 	"github.com/OpenNSW/core/telemetry"
 	"go.opentelemetry.io/otel"
 	oteltrace "go.opentelemetry.io/otel/trace"
+
+	nswaudit "github.com/OpenNSW/core/platform/audit"
 )
 
 func restoreStartupGlobals(t *testing.T) {
@@ -173,5 +175,45 @@ func TestConfigureLoggingExtrasHonorLogLevelAndSpanContext(t *testing.T) {
 	}
 	if (*extra.attrs)[0]["category"] != "system" {
 		t.Fatalf("category = %q, want system", (*extra.attrs)[0]["category"])
+	}
+}
+
+func TestAuditExportBypassesLogLevel(t *testing.T) {
+	restoreStartupGlobals(t)
+
+	extra := newAlwaysEnabledHandler()
+	sink := nswaudit.NewLogSink(slog.New(auditExportHandler(
+		&Config{Server: HTTPConfig{LogLevel: slog.LevelWarn}},
+		extra,
+	)))
+	sink.Write(context.Background(), nswaudit.Record{
+		EventType:  nswaudit.EventTask,
+		Action:     nswaudit.ActionUpdate,
+		Status:     nswaudit.StatusSuccess,
+		ActorType:  nswaudit.ActorMember,
+		ActorID:    "u1",
+		TargetType: nswaudit.TargetTask,
+		TargetID:   "t1",
+	})
+	if len(*extra.attrs) != 1 || (*extra.attrs)[0]["category"] != nswaudit.Category {
+		t.Fatalf("audit export records = %v, want 1 category=audit record", *extra.attrs)
+	}
+}
+
+func TestLogAuditExportStatus(t *testing.T) {
+	restoreStartupGlobals(t)
+
+	var buf bytes.Buffer
+	configureLogging(slog.LevelError, &buf)
+	logAuditExportStatus(&Config{Server: HTTPConfig{LogLevel: slog.LevelError}}, false)
+	if !strings.Contains(buf.String(), "otel log export is off") {
+		t.Fatalf("export-off message dropped at error level: %s", buf.String())
+	}
+
+	buf.Reset()
+	configureLogging(slog.LevelInfo, &buf)
+	logAuditExportStatus(&Config{Server: HTTPConfig{LogLevel: slog.LevelInfo}}, true)
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected warning when export is on: %s", buf.String())
 	}
 }
