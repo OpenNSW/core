@@ -18,6 +18,7 @@ require (
 	github.com/OpenNSW/core/refid v0.5.0
 	github.com/OpenNSW/core/remote v0.9.1-0.20261214110025-f8364bdf1042
 	github.com/OpenNSW/core/shared v0.4.0
+	github.com/OpenNSW/core/staticdata v0.0.0-20261119094345-8e4e7a003f80
 	github.com/OpenNSW/core/storage v0.5.0
 	github.com/OpenNSW/core/telemetry v0.0.0-20261214053320-9f4422ece412
 	github.com/OpenNSW/core/temporal v0.1.0

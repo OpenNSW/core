@@ -28,6 +28,8 @@ github.com/OpenNSW/core/remote v0.9.1-0.20261214110025-f8364bdf1042 h1:L1VXBfsaY
 github.com/OpenNSW/core/remote v0.9.1-0.20261214110025-f8364bdf1042/go.mod h1:Xe/ZHyOPiqCFXaJhrhmve47fOqQKNr7ITbKT3JYyC+0=
 github.com/OpenNSW/core/shared v0.4.0 h1:jk+nuMkp6EVk/mKPwpNZJZyMcbT8wzxhi4leQHlUuKk=
 github.com/OpenNSW/core/shared v0.4.0/go.mod h1:Lgh13h6agGl6WFR9i1W0iaUUky7wC0uLJrVc+FRRtMU=
+github.com/OpenNSW/core/staticdata v0.0.0-20261119094345-8e4e7a003f80 h1:2wX3W0EeyGW61KJ5OTs74ivhci/lZyZ3FIJ3/1kxrNM=
+github.com/OpenNSW/core/staticdata v0.0.0-20261119094345-8e4e7a003f80/go.mod h1:ZmaFYrwbkGVW+Sw9T24Id41quRDxxF1bRwYVZ2UI0C4=
 github.com/OpenNSW/core/storage v0.5.0 h1:dLFztXW8jKBnqt+4jUSCdFltW/GBCzNX4RPRl2vpCaU=
 github.com/OpenNSW/core/storage v0.5.0/go.mod h1:ZBWInmdTpu6E5Hgdu4r0UO0lq8r9CI4c59NtiT94wls=
 github.com/OpenNSW/core/telemetry v0.0.0-20261214053320-9f4422ece412 h1:i2cKmhHeKmFp7/JIwAhPTs6TxM75BjH5pYACaL2IotY=
