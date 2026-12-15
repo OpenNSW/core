@@ -81,8 +81,6 @@ func newMemRepo(rows ...Flow) *memRepo {
 	return r
 }
 
-func (r *memRepo) EnsureCase(context.Context, string) error { return nil }
-
 func (r *memRepo) Record(_ context.Context, f Flow, owner *Owner, info *CaseInfo) error {
 	if r.recordErr != nil {
 		return r.recordErr

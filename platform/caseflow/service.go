@@ -282,14 +282,6 @@ func (s *Service) start(ctx context.Context, f *Flow, def workflow.WorkflowDefin
 	return nil
 }
 
-// EnsureCase creates the cases row for caseID if it does not exist yet, so a domain row
-// that references the case (such as an application) can be inserted after it. It runs on
-// its own: if the domain insert then fails, the empty case is left behind, which is
-// harmless.
-func (s *Service) EnsureCase(ctx context.Context, caseID string) error {
-	return s.repo.EnsureCase(ctx, caseID)
-}
-
 // Flows returns a case's flows, oldest first.
 func (s *Service) Flows(ctx context.Context, caseID string) ([]Flow, error) {
 	return s.repo.ListByCase(ctx, caseID)

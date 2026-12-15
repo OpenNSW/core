@@ -56,10 +56,6 @@ type Flow struct {
 
 // Repository persists flows and keeps each case's state in step with them.
 type Repository interface {
-	// EnsureCase inserts the cases row for caseID on first sight and is a no-op
-	// afterwards, so a domain row that references the case (such as an application) can
-	// be created after it.
-	EnsureCase(ctx context.Context, caseID string) error
 	// Record inserts the row for f.WorkflowID, and its case if new, on first sight and is
 	// a no-op afterwards, so the first payload and manifest version are the ones the
 	// workflow is started with.
@@ -103,16 +99,64 @@ func (r *repository) withTx(ctx context.Context, fn func(tx *sql.Tx) error) erro
 	return tx.Commit()
 }
 
-// The state takes its IN_PROGRESS default; name is left for the domain to set.
+// ErrCaseExists is returned by CreateCase when a cases row already exists for the id.
+var ErrCaseExists = errors.New("case already exists")
+
+// Execer runs a statement: a *sql.DB, or a *sql.Tx to join the caller's transaction.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// NewCase is a case for CreateCase to create.
+type NewCase struct {
+	ID string
+	// Type is the kind of case, a value the host defines; empty leaves cases.type NULL.
+	Type string
+	// CreatedBy is the ID of the user who created the case; empty leaves
+	// cases.created_by NULL.
+	CreatedBy string
+}
+
+// insertCase inserts a case, with its type and creator or NULL for each, unless one with
+// that id exists. The state takes its IN_PROGRESS default; name is left for the domain to
+// set. Record runs it for a flow's case on first sight, with no type or creator, and keeps
+// an existing case. CreateCase tells an existing id by the affected row count, with no
+// driver error code, which also leaves the caller's transaction usable.
 const insertCase = `
-	INSERT INTO cases (id, created_at, updated_at)
-	VALUES ($1, now(), now())
+	INSERT INTO cases (id, type, created_by, created_at, updated_at)
+	VALUES ($1, $2, $3, now(), now())
 	ON CONFLICT (id) DO NOTHING
 `
 
-func (r *repository) EnsureCase(ctx context.Context, caseID string) error {
-	_, err := r.db.ExecContext(ctx, insertCase, caseID)
-	return err
+// CreateCase inserts the cases row for c on db. Given the caller's transaction, it lets
+// the caller write the rows that reference the case, such as its parties, in the same
+// transaction, so none is left without the others. It returns ErrCaseExists, having
+// written nothing, when c.ID is already a case: the caller's next writes would otherwise
+// land on that other case. Starting a flow on the case later finds it and keeps it.
+func CreateCase(ctx context.Context, db Execer, c NewCase) error {
+	if c.ID == "" {
+		return fmt.Errorf("%w: case id is required", ErrInvalidRequest)
+	}
+	result, err := db.ExecContext(ctx, insertCase, c.ID, nullIfEmpty(c.Type), nullIfEmpty(c.CreatedBy))
+	if err != nil {
+		return fmt.Errorf("caseflow: create case %s: %w", c.ID, err)
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("caseflow: create case %s: %w", c.ID, err)
+	}
+	if inserted == 0 {
+		return fmt.Errorf("caseflow: create case %s: %w", c.ID, ErrCaseExists)
+	}
+	return nil
+}
+
+// nullIfEmpty is s, or NULL when it is empty.
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func (r *repository) Record(ctx context.Context, f Flow, owner *Owner, info *CaseInfo) error {
@@ -134,7 +178,7 @@ func (r *repository) Record(ctx context.Context, f Flow, owner *Owner, info *Cas
 		}
 	}
 	return r.withTx(ctx, func(tx *sql.Tx) error {
-		caseResult, err := tx.ExecContext(ctx, insertCase, f.CaseID)
+		caseResult, err := tx.ExecContext(ctx, insertCase, f.CaseID, nil, nil)
 		if err != nil {
 			return err
 		}
