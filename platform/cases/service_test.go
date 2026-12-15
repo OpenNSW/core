@@ -89,6 +89,38 @@ func TestServiceGetRefusesACaseWithNoRoles(t *testing.T) {
 	}
 }
 
+// extraRole is a CaseRepository that returns every case with the auditor role on top of
+// the owner's, breaking its contract.
+type extraRole struct{ fakeCaseRepo }
+
+func (extraRole) GetCase(_ context.Context, o Owner, id string) (*Case, []string, error) {
+	return &Case{ID: id}, append([]string{"auditor"}, o.Roles...), nil
+}
+
+// A role the repository returns that the owner does not hold is dropped: its tasks are not
+// listed, and it is not among the owned roles.
+func TestServiceGetKeepsOnlyTheOwnersRoles(t *testing.T) {
+	var filters []store.TaskFilter
+	tasks := fakeTasks{filters: &filters, tasks: []store.TaskRecord{
+		{TaskID: "n1", CaseID: "C1", ReadRoles: []string{"auditor"}, TaskType: "AUDIT"},
+		{TaskID: "n2", CaseID: "C1", ReadRoles: []string{"officer"}, TaskType: "APPLICATION"},
+	}}
+	svc := NewService(extraRole{}, tasks, newSet(t, nil, nil))
+	d, err := svc.Get(context.Background(), Owner{OUHandle: "office-a", Roles: []string{"officer"}}, "C1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.OwnedRoles, []string{"officer"}) {
+		t.Errorf("owned roles = %v, want [officer]", d.OwnedRoles)
+	}
+	if len(d.Nodes) != 1 || d.Nodes[0].ID != "n2" {
+		t.Errorf("nodes = %+v, want only n2", d.Nodes)
+	}
+	if !reflect.DeepEqual(filters, []store.TaskFilter{{CaseID: "C1", Roles: []string{"officer"}}}) {
+		t.Errorf("filters = %+v", filters)
+	}
+}
+
 func TestServiceGetFailsWhenTheTasksCannotBeRead(t *testing.T) {
 	boom := errors.New("db down")
 	repo := fakeCaseRepo{

@@ -49,8 +49,8 @@ type CaseRepository interface {
 	// ListCases returns one page of the cases owner owns that filter matches, newest
 	// first, and their total.
 	ListCases(ctx context.Context, owner Owner, filter ListFilter, offset, limit int) ([]Case, int64, error)
-	// GetCase returns case id and the roles, sorted, in which owner's OU holds it, if it
-	// holds it in any of owner's roles, else ErrCaseNotFound.
+	// GetCase returns case id and those of owner.Roles, sorted, in which owner's OU holds
+	// it, or ErrCaseNotFound when there are none.
 	GetCase(ctx context.Context, owner Owner, id string) (*Case, []string, error)
 }
 

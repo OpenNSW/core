@@ -132,7 +132,7 @@ func TestRecord(t *testing.T) {
 	t.Run("new flow reopens its case", func(t *testing.T) {
 		repo, mock := newMockRepo(t)
 		mock.ExpectBegin()
-		mock.ExpectExec(`INSERT INTO cases`).WithArgs("C1").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec(`INSERT INTO cases \(id, type, created_by, created_at, updated_at\)`).WithArgs("C1", nil, nil).WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectExec(`INSERT INTO case_flows`).
 			WithArgs("C1:export:u1", "C1", "export", 3, StatusStarting, []byte(`{"a":1}`)).
 			WillReturnResult(sqlmock.NewResult(0, 1))

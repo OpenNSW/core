@@ -77,13 +77,20 @@ func (s *Service) List(ctx context.Context, owner Owner, filter ListFilter, offs
 }
 
 // Get returns case id if owner owns it, else ErrCaseNotFound, as for a case that does not
-// exist. Its tasks are listed only for the roles in which owner's OU holds the case, not
-// every role owner holds. A case the repository returns with no roles is ErrCaseNotFound
-// too, since listing its tasks with no roles would list all of them.
+// exist. Its tasks are listed only for the roles of owner.Roles in which owner's OU holds
+// the case. Get keeps only those of the roles the repository returns, so a repository
+// that returns another role never lists that role's tasks, and a case left with none is
+// ErrCaseNotFound too, since listing its tasks with no roles would list all of them.
 func (s *Service) Get(ctx context.Context, owner Owner, id string) (*Detail, error) {
-	c, roles, err := s.repo.GetCase(ctx, owner, id)
+	c, owned, err := s.repo.GetCase(ctx, owner, id)
 	if err != nil {
 		return nil, err
+	}
+	var roles []string
+	for _, r := range owned {
+		if slices.Contains(owner.Roles, r) {
+			roles = append(roles, r)
+		}
 	}
 	if len(roles) == 0 {
 		return nil, ErrCaseNotFound

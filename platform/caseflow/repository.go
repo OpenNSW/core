@@ -99,14 +99,6 @@ func (r *repository) withTx(ctx context.Context, fn func(tx *sql.Tx) error) erro
 	return tx.Commit()
 }
 
-// insertCase inserts a flow's case on first sight. The state takes its IN_PROGRESS
-// default; name is left for the domain to set.
-const insertCase = `
-	INSERT INTO cases (id, created_at, updated_at)
-	VALUES ($1, now(), now())
-	ON CONFLICT (id) DO NOTHING
-`
-
 // ErrCaseExists is returned by CreateCase when a cases row already exists for the id.
 var ErrCaseExists = errors.New("case already exists")
 
@@ -125,10 +117,12 @@ type NewCase struct {
 	CreatedBy string
 }
 
-// createCase inserts a new case. The state takes its IN_PROGRESS default. ON CONFLICT
-// lets CreateCase tell an existing id by the affected row count, with no driver error
-// code, and leaves the caller's transaction usable.
-const createCase = `
+// insertCase inserts a case, with its type and creator or NULL for each, unless one with
+// that id exists. The state takes its IN_PROGRESS default; name is left for the domain to
+// set. Record runs it for a flow's case on first sight, with no type or creator, and keeps
+// an existing case. CreateCase tells an existing id by the affected row count, with no
+// driver error code, which also leaves the caller's transaction usable.
+const insertCase = `
 	INSERT INTO cases (id, type, created_by, created_at, updated_at)
 	VALUES ($1, $2, $3, now(), now())
 	ON CONFLICT (id) DO NOTHING
@@ -143,7 +137,7 @@ func CreateCase(ctx context.Context, db Execer, c NewCase) error {
 	if c.ID == "" {
 		return fmt.Errorf("%w: case id is required", ErrInvalidRequest)
 	}
-	result, err := db.ExecContext(ctx, createCase, c.ID, nullIfEmpty(c.Type), nullIfEmpty(c.CreatedBy))
+	result, err := db.ExecContext(ctx, insertCase, c.ID, nullIfEmpty(c.Type), nullIfEmpty(c.CreatedBy))
 	if err != nil {
 		return fmt.Errorf("caseflow: create case %s: %w", c.ID, err)
 	}
@@ -184,7 +178,7 @@ func (r *repository) Record(ctx context.Context, f Flow, owner *Owner, info *Cas
 		}
 	}
 	return r.withTx(ctx, func(tx *sql.Tx) error {
-		caseResult, err := tx.ExecContext(ctx, insertCase, f.CaseID)
+		caseResult, err := tx.ExecContext(ctx, insertCase, f.CaseID, nil, nil)
 		if err != nil {
 			return err
 		}
