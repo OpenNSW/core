@@ -6,6 +6,7 @@ package cases
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,16 +27,32 @@ const (
 
 // CaseHandler serves a caller's case list and detail over HTTP, through a Service.
 type CaseHandler struct {
-	svc    *Service
-	owners OwnerResolver
+	svc        *Service
+	owners     OwnerResolver
+	attributes []string // the cases.attributes keys the responses carry
+}
+
+// CaseHandlerOption configures a CaseHandler.
+type CaseHandlerOption func(*CaseHandler)
+
+// WithAttributes makes the responses carry the named top-level keys of each case's
+// cases.attributes, as CaseSummary.Attributes, so a client can show one, such as
+// attributes.traderCompany.name, as a column. Only the listed keys are returned; the
+// host names the ones its callers may see. Without it no attributes are returned.
+func WithAttributes(keys ...string) CaseHandlerOption {
+	return func(h *CaseHandler) { h.attributes = slices.Clone(keys) }
 }
 
 // NewCaseHandler creates a CaseHandler. roles is the catalog's Roles map, from catalog
 // role to token role: a user holding the token role of any of its entries may use the
 // case views, sees the cases their OU owns in those roles, and in each the tasks whose
 // read.roles list a role their OU holds on it.
-func NewCaseHandler(svc *Service, roles map[string]string) *CaseHandler {
-	return &CaseHandler{svc: svc, owners: NewOwnerResolver(roles)}
+func NewCaseHandler(svc *Service, roles map[string]string, opts ...CaseHandlerOption) *CaseHandler {
+	h := &CaseHandler{svc: svc, owners: NewOwnerResolver(roles)}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 // CaseSummary is one row of the page HandleListCases returns.
@@ -46,6 +63,9 @@ type CaseSummary struct {
 	State     string `json:"state"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
+	// Attributes are the keys of cases.attributes the handler was given through
+	// WithAttributes that the case has. Left out when there are none.
+	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 // CaseDetail is the response of HandleGetCase.
@@ -85,7 +105,7 @@ func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]CaseSummary, len(cases))
 	for i, c := range cases {
-		items[i] = toSummary(c)
+		items[i] = toSummary(c, h.attributes)
 	}
 	httputil.JSON(w, http.StatusOK, pagination.NewPageResult(items, total, offset, limit))
 }
@@ -109,7 +129,7 @@ func (h *CaseHandler) HandleGetCase(w http.ResponseWriter, r *http.Request) {
 		httputil.InternalServerError(w, r, "failed to get case", err, "caseId", id)
 		return
 	}
-	httputil.JSON(w, http.StatusOK, CaseDetail{CaseSummary: toSummary(d.Case), WorkflowNodes: d.Nodes})
+	httputil.JSON(w, http.StatusOK, CaseDetail{CaseSummary: toSummary(d.Case, h.attributes), WorkflowNodes: d.Nodes})
 }
 
 // requireCatalogRole returns the caller as an Owner (see OwnerResolver.OwnerOf). It writes
@@ -130,7 +150,8 @@ func (h *CaseHandler) requireCatalogRole(w http.ResponseWriter, r *http.Request)
 	return owner, true
 }
 
-func toSummary(c Case) CaseSummary {
+// toSummary presents c, with those of c's attributes named in attributeKeys.
+func toSummary(c Case, attributeKeys []string) CaseSummary {
 	s := CaseSummary{
 		ID:        c.ID,
 		State:     c.State,
@@ -142,6 +163,14 @@ func toSummary(c Case) CaseSummary {
 	}
 	if c.Type != nil {
 		s.Type = *c.Type
+	}
+	for _, key := range attributeKeys {
+		if v, ok := c.Attributes[key]; ok {
+			if s.Attributes == nil {
+				s.Attributes = map[string]any{}
+			}
+			s.Attributes[key] = v
+		}
 	}
 	return s
 }
