@@ -30,6 +30,7 @@ type CaseHandler struct {
 	svc        *Service
 	owners     OwnerResolver
 	attributes []string // the cases.attributes keys the responses carry
+	types      []string // the case types ?type= may name; ?type= is ignored when empty
 }
 
 // CaseHandlerOption configures a CaseHandler.
@@ -41,6 +42,14 @@ type CaseHandlerOption func(*CaseHandler)
 // host names the ones its callers may see. Without it no attributes are returned.
 func WithAttributes(keys ...string) CaseHandlerOption {
 	return func(h *CaseHandler) { h.attributes = slices.Clone(keys) }
+}
+
+// WithTypes makes the list take ?type=, which matches cases.type exactly, and names the
+// types it may be. Core defines no types, so the host names its own, such as a trade
+// flow's IMPORT and EXPORT. A type not listed is a bad request, as an unknown state is,
+// rather than an empty list. Without it, or with no types, ?type= is ignored.
+func WithTypes(types ...string) CaseHandlerOption {
+	return func(h *CaseHandler) { h.types = slices.Clone(types) }
 }
 
 // NewCaseHandler creates a CaseHandler. roles is the catalog's Roles map, from catalog
@@ -77,7 +86,8 @@ type CaseDetail struct {
 // HandleListCases returns a page of the cases the caller's OU owns in a role their token
 // holds (case_parties), as the task gate decides who may open their tasks. ?q= matches
 // the case id or name, ignoring case, and ?state= the case state, which must be
-// IN_PROGRESS or FINISHED.
+// IN_PROGRESS or FINISHED. With WithTypes, ?type= matches the case type, which must be
+// one of the types it names.
 func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 	owner, ok := h.requireCatalogRole(w, r)
 	if !ok {
@@ -96,6 +106,13 @@ func (h *CaseHandler) HandleListCases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		filter.State = state
+	}
+	if caseType := r.URL.Query().Get("type"); caseType != "" && len(h.types) > 0 {
+		if !slices.Contains(h.types, caseType) {
+			httputil.Error(w, r, http.StatusBadRequest, "query param type must be one of "+strings.Join(h.types, ", "))
+			return
+		}
+		filter.Type = caseType
 	}
 
 	cases, total, err := h.svc.List(r.Context(), owner, filter, offset, limit)
