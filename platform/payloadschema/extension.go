@@ -27,11 +27,12 @@ type NamespaceOf func(ctx context.Context, stepTemplateID string) (string, error
 // against the form the step names in the extension's properties: its JSON
 // Schema, and the values it shows read-only, which must come back as the step
 // stored them. It runs on every step that lists it and fails closed: a
-// step whose form can't be found or compiled rejects every submission rather
-// than letting one through unchecked.
+// step whose form can't be found or compiled, or whose search fields can't be
+// checked, rejects every submission rather than letting one through unchecked.
 type Extension struct {
-	formOf      FormOf
-	namespaceOf NamespaceOf
+	formOf           FormOf
+	namespaceOf      NamespaceOf
+	searchValidators SearchValidators
 }
 
 // properties is the extension's configuration on a step template:
@@ -43,9 +44,9 @@ type properties struct {
 }
 
 // NewExtension builds the extension over the lookups it reads forms and step
-// output namespaces through.
-func NewExtension(formOf FormOf, namespaceOf NamespaceOf) *Extension {
-	return &Extension{formOf: formOf, namespaceOf: namespaceOf}
+// output namespaces through, and the validators of the forms' search fields.
+func NewExtension(formOf FormOf, namespaceOf NamespaceOf, searchValidators SearchValidators) *Extension {
+	return &Extension{formOf: formOf, namespaceOf: namespaceOf, searchValidators: searchValidators}
 }
 
 // Execute runs in the PRE_RESUME phase, before the task resumes; a non-nil
@@ -61,7 +62,8 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 	if err != nil {
 		return err
 	}
-	compiled, err := compile(f.Schema)
+	search := &searchCheck{ctx: ctx, manifestVersion: record.ManifestVersion, validators: e.searchValidators}
+	compiled, err := compile(f.Schema, search.vocabulary())
 	if err != nil {
 		return fmt.Errorf("payload schema: form %q: %w", formID, err)
 	}
@@ -82,9 +84,12 @@ func (e *Extension) Execute(ctx context.Context, record *store.TaskRecord, paylo
 				return fmt.Errorf("payload schema: validate submission for step template %q: %w", record.ActiveTaskTemplateID, err)
 			}
 			readOnlyAt := func(location []string) bool { return readOnly.readOnlyAt(data, location) }
-			if dropReadOnlyFiles(invalid, readOnlyAt) {
+			if dropReadOnly(invalid, readOnlyAt) {
 				found = append(found, violations(invalid)...)
 			}
+		}
+		if search.err != nil {
+			return fmt.Errorf("payload schema: step template %q: %w", record.ActiveTaskTemplateID, search.err)
 		}
 	}
 	if readOnly.root != nil {
@@ -151,6 +156,29 @@ func (e *Extension) formNamed(ctx context.Context, formID string) (form, error) 
 		return form{}, fmt.Errorf("payload schema: form %q has no schema", formID)
 	}
 	return f, nil
+}
+
+// dropReadOnly removes from err, in place, the x-file and x-search failures of
+// values readOnly reports server-owned, and reports whether any failure is
+// left. The read-only check holds those values to what the step stored, and
+// they came in through another form, under its rules, so this form's x-file
+// and x-search have nothing to judge there.
+func dropReadOnly(err *jsonschema.ValidationError, readOnly func(location []string) bool) bool {
+	if len(err.Causes) == 0 {
+		switch err.ErrorKind.(type) {
+		case *xFileKind, *xSearchKind:
+			return !readOnly(err.InstanceLocation)
+		}
+		return true
+	}
+	kept := err.Causes[:0]
+	for _, cause := range err.Causes {
+		if dropReadOnly(cause, readOnly) {
+			kept = append(kept, cause)
+		}
+	}
+	err.Causes = kept
+	return len(kept) > 0
 }
 
 // formData returns payload without core's system keys (those prefixed "__",

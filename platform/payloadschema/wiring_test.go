@@ -29,7 +29,7 @@ func TestRegister(t *testing.T) {
 			if !tt.nilReg {
 				reg = extensions.NewRegistry()
 			}
-			if err := Register(reg, tt.formOf, tt.namespaceOf); (err != nil) != tt.wantErr {
+			if err := Register(reg, tt.formOf, tt.namespaceOf, nil); (err != nil) != tt.wantErr {
 				t.Fatalf("Register() err = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
@@ -39,10 +39,10 @@ func TestRegister(t *testing.T) {
 func TestRegister_Duplicate(t *testing.T) {
 	forms := fakeForms{}
 	reg := extensions.NewRegistry()
-	if err := Register(reg, forms.form, namespace("form")); err != nil {
+	if err := Register(reg, forms.form, namespace("form"), nil); err != nil {
 		t.Fatalf("first Register: %v", err)
 	}
-	if err := Register(reg, forms.form, namespace("form")); err == nil {
+	if err := Register(reg, forms.form, namespace("form"), nil); err == nil {
 		t.Fatalf("second Register of %q: want error, got nil", ExtPayloadSchema)
 	}
 }

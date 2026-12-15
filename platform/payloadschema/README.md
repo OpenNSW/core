@@ -123,6 +123,44 @@ means to the file control: an `accept` set to something other than text takes no
 (`null` counts as not set), and a `maxFiles` given as text is the number JavaScript reads
 it as, or no limit.
 
+### Search fields (`x-search`)
+
+A search field takes its value from a search service: a field of type `string`, or of
+type `object` holding the value in its `value` member, or a list's `items` of either type,
+whose `x-search.service` names the service. Its value must be one the service offers:
+
+```json
+"colour": {
+  "type": "string",
+  "x-search": { "service": "lists", "params": { "id": "colours" } }
+}
+```
+
+- The host implements a `SearchValidator` for each service, over the service's own lookup,
+  and passes them to `Register` in a `SearchValidators` map keyed by service name. Its
+  `Offers` method is given a `SearchQuery`: the task's manifest version, the field's
+  `x-search.params` and the value.
+- An object without a text `value` is refused. A missing field is left to `required`, a
+  value of another type to `type`, and an object's label isn't checked. Read-only values
+  aren't checked either: they must come back as the step stored them.
+- A form naming a service with no validator doesn't compile, so every submission on its
+  step fails with a `500`, drafts included. So does a submission whose value a validator
+  can't look up.
+
+```go
+type lists struct{ store ListStore }
+
+// Offers reports whether q.Value is in the list q.Params["id"] names.
+func (l lists) Offers(ctx context.Context, q payloadschema.SearchQuery) (bool, error) {
+	id, _ := q.Params["id"].(string)
+	return l.store.Has(ctx, id, q.Value)
+}
+
+payloadschema.Register(extensions, formOf, namespaceOf, payloadschema.SearchValidators{
+	"lists": lists{store: store},
+})
+```
+
 ## Outcome
 
 - **Matches:** the step goes ahead.
@@ -133,8 +171,9 @@ it as, or no limit.
   server disagree on, or a call that skipped the browser.
 - **Misconfigured** (no `form` in the extension's properties, an unknown form, a form
   without a `schema`, a schema that doesn't compile, a `readOnly` where the check doesn't
-  follow it, or read-only values on a step without an `output_namespace`): `500`. The
-  extension fails closed; it never lets a submission through unchecked.
+  follow it, read-only values on a step without an `output_namespace`, or a search field
+  that can't be checked): `500`. The extension fails closed; it never lets a submission
+  through unchecked.
 
 ## Drafts
 
@@ -153,3 +192,6 @@ command is validated in full.
   (`storage.maxUploadBytes`).
 - What a file holds, and whether its upload was made: a file is checked by its stored
   value alone, whose extension is the one it was uploaded with.
+- `x-search.dependsOn`, which narrows a search field's values by a sibling field's value:
+  a validator isn't given the sibling's value.
+- A search field's label.
