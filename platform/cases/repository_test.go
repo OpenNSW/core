@@ -53,7 +53,7 @@ func TestListCasesIsTheOwners(t *testing.T) {
 		`\s+ORDER BY cases.created_at DESC\s+`+regexp.QuoteMeta(`OFFSET $3 LIMIT $4`)).
 		WithArgs("office-a", "officer", 0, 20).
 		WillReturnRows(sqlmock.NewRows(listColumns).
-			AddRow("C2", name, kind, "IN_PROGRESS", created, created, []byte(`{"traderCompany":{"name":"Acme Tea"}}`)).
+			AddRow("C2", name, kind, "IN_PROGRESS", created, created, []byte(`{"applicant":{"name":"Acme Ltd"}}`)).
 			AddRow("C1", nil, nil, "FINISHED", created, created, nil))
 
 	cases, total, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20)
@@ -63,7 +63,7 @@ func TestListCasesIsTheOwners(t *testing.T) {
 	if c := cases[0]; c.ID != "C2" || c.Name == nil || *c.Name != name || c.Type == nil || *c.Type != kind || !c.CreatedAt.Equal(created) {
 		t.Errorf("cases[0] = %+v", c)
 	}
-	if got, want := cases[0].Attributes, map[string]any{"traderCompany": map[string]any{"name": "Acme Tea"}}; !reflect.DeepEqual(got, want) {
+	if got, want := cases[0].Attributes, map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("cases[0].Attributes = %v, want %v", got, want)
 	}
 	if c := cases[1]; c.ID != "C1" || c.Name != nil || c.Type != nil || c.State != "FINISHED" {
@@ -216,8 +216,8 @@ func TestGetCase(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta(getCaseQuery)).
 		WithArgs("C1", "office-a", "officer", "reviewer").
 		WillReturnRows(sqlmock.NewRows(getColumns).
-			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, []byte(`{"traderCompany":{"name":"Acme Tea"}}`), "officer").
-			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, []byte(`{"traderCompany":{"name":"Acme Tea"}}`), "reviewer"))
+			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, []byte(`{"applicant":{"name":"Acme Ltd"}}`), "officer").
+			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, []byte(`{"applicant":{"name":"Acme Ltd"}}`), "reviewer"))
 
 	c, roles, err := repo.GetCase(context.Background(), Owner{OUHandle: "office-a", Roles: []string{"officer", "reviewer"}}, "C1")
 	if err != nil {
@@ -230,7 +230,7 @@ func TestGetCase(t *testing.T) {
 	if !slices.Equal(roles, []string{"officer", "reviewer"}) {
 		t.Errorf("roles = %v, want officer and reviewer", roles)
 	}
-	if got, want := c.Attributes, map[string]any{"traderCompany": map[string]any{"name": "Acme Tea"}}; !reflect.DeepEqual(got, want) {
+	if got, want := c.Attributes, map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Attributes = %v, want %v", got, want)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

@@ -15,8 +15,7 @@ type listSwitch struct {
 }
 
 // listSwitches holds, by path, the switches of the lists a form's UI schema
-// shows, read the way the trader app's renderers (ui-packages' radixRenderers)
-// show them:
+// shows, read the way ui-packages' renderers (radixRenderers) show them:
 //
 //   - A Control shows a list with "Add" and "Remove" unless its options set
 //     addable or removable to false. The list's rows are laid out by the

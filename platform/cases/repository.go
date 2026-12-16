@@ -27,7 +27,7 @@ type Case struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	// Attributes are the case's cases.attributes: values about the case that the systems
-	// its flows run on may see, such as the trader company's name. Never nil. A number is a
+	// its flows run on may see, such as the applicant's name. Never nil. A number is a
 	// json.Number, exactly as stored.
 	Attributes map[string]any
 }

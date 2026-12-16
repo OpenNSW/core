@@ -38,7 +38,7 @@ type CaseHandlerOption func(*CaseHandler)
 
 // WithAttributes makes the responses carry the named top-level keys of each case's
 // cases.attributes, as CaseSummary.Attributes, so a client can show one, such as
-// attributes.traderCompany.name, as a column. Only the listed keys are returned; the
+// attributes.applicant.name, as a column. Only the listed keys are returned; the
 // host names the ones its callers may see. Without it no attributes are returned.
 func WithAttributes(keys ...string) CaseHandlerOption {
 	return func(h *CaseHandler) { h.attributes = slices.Clone(keys) }
