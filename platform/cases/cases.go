@@ -45,8 +45,8 @@ func WithAttributes(keys ...string) CaseHandlerOption {
 }
 
 // WithTypes makes the list take ?type=, which matches cases.type exactly, and names the
-// types it may be. Core defines no types, so the host names its own, such as a trade
-// flow's IMPORT and EXPORT. A type not listed is a bad request, as an unknown state is,
+// types it may be. Core defines no types, so the host names its own, such as permit and
+// licence. A type not listed is a bad request, as an unknown state is,
 // rather than an empty list. Without it, or with no types, ?type= is ignored.
 func WithTypes(types ...string) CaseHandlerOption {
 	return func(h *CaseHandler) { h.types = slices.Clone(types) }

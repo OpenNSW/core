@@ -267,11 +267,11 @@ func typedFixture(t *testing.T, types ...string) caseFixture {
 // ?q= and ?state= as before. An empty ?type= filters nothing.
 func TestCaseHandlerListFiltersByAListedType(t *testing.T) {
 	for target, want := range map[string]ListFilter{
-		"/api/v1/cases?type=IMPORT":                      {Type: "IMPORT"},
-		"/api/v1/cases?type=EXPORT&state=FINISHED&q=tea": {Query: "tea", State: "FINISHED", Type: "EXPORT"},
-		"/api/v1/cases?type=":                            {},
+		"/api/v1/cases?type=permit":                          {Type: "permit"},
+		"/api/v1/cases?type=licence&state=FINISHED&q=report": {Query: "report", State: "FINISHED", Type: "licence"},
+		"/api/v1/cases?type=":                                {},
 	} {
-		f := typedFixture(t, "IMPORT", "EXPORT")
+		f := typedFixture(t, "permit", "licence")
 		rec := httptest.NewRecorder()
 		f.handler.HandleListCases(rec, requestBy(officer("Officer"), target, ""))
 		if rec.Code != http.StatusOK {
@@ -287,14 +287,14 @@ func TestCaseHandlerListFiltersByAListedType(t *testing.T) {
 // A type the host did not list is a bad request, not an empty list, and the error names
 // the listed types. Types match exactly, so case counts.
 func TestCaseHandlerRejectsAnUnlistedType(t *testing.T) {
-	for _, caseType := range []string{"permit", "import"} {
-		f := typedFixture(t, "IMPORT", "EXPORT")
+	for _, caseType := range []string{"renewal", "PERMIT"} {
+		f := typedFixture(t, "permit", "licence")
 		rec := httptest.NewRecorder()
 		f.handler.HandleListCases(rec, requestBy(officer("Officer"), "/api/v1/cases?type="+caseType, ""))
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("type %q: status = %d, want 400", caseType, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "IMPORT, EXPORT") {
+		if !strings.Contains(rec.Body.String(), "permit, licence") {
 			t.Errorf("type %q: body %s, want it to name the listed types", caseType, rec.Body)
 		}
 		if len(*f.listFilters) != 0 {
