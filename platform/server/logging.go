@@ -24,6 +24,19 @@ func ConfigureLogging(level slog.Level) {
 	configureLogging(level, os.Stdout)
 }
 
+// logAuditExportStatus reports when audit records will not be retained
+// because OTLP log export is off.
+func logAuditExportStatus(cfg *Config, exportEnabled bool) {
+	if !exportEnabled {
+		level := slog.LevelWarn
+		if cfg.Server.LogLevel > level {
+			level = cfg.Server.LogLevel
+		}
+		slog.Log(context.Background(), level,
+			"otel log export is off: audit records (category=audit) are not retained")
+	}
+}
+
 func configureLogging(level slog.Level, dest io.Writer, extras ...slog.Handler) {
 	opts := &slog.HandlerOptions{
 		AddSource: level <= slog.LevelDebug,
@@ -53,6 +66,12 @@ func configureLogging(level slog.Level, dest io.Writer, extras ...slog.Handler) 
 	}
 	slog.SetDefault(slog.New(logHandler))
 	httputil.CorrelationIDFunc = telemetry.TraceID
+}
+
+// auditExportHandler returns the OTLP slog handler for audit. Audit is its
+// own channel and is not filtered by server.logLevel.
+func auditExportHandler(_ *Config, otlp slog.Handler) slog.Handler {
+	return otlp
 }
 
 // levelFilter drops records below min before they reach next. Enabled must

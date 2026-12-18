@@ -74,7 +74,7 @@ func TestReadOnlyForm_Finds(t *testing.T) {
 				"items": {
 					"type": "object",
 					"properties": {
-						"cdn": {"type": "string", "readOnly": true},
+						"number": {"type": "string", "readOnly": true},
 						"seal": {"type": "string"},
 						"tags": {"type": "array", "items": {"type": "string", "readOnly": true}}
 					}
@@ -82,7 +82,7 @@ func TestReadOnlyForm_Finds(t *testing.T) {
 			},
 			"items": {"type": "array", "readOnly": true, "items": {"type": "object"}},
 			"fees": {"type": "object", "additionalProperties": {"type": "number", "readOnly": true}},
-			"codes": {"type": "object", "patternProperties": {"^hs_": {"type": "string", "readOnly": true}}},
+			"codes": {"type": "object", "patternProperties": {"^item_": {"type": "string", "readOnly": true}}},
 			"tree": {"$ref": "#/definitions/node"}
 		},
 		"allOf": [{"properties": {"signedBy": {"type": "string", "readOnly": true}}}]
@@ -103,12 +103,12 @@ func TestReadOnlyForm_Finds(t *testing.T) {
 		{path: "/lab", wantNode: true, wantRO: true, wantDefault: "PENDING"},
 		{path: "/containers", wantNode: true},
 		{path: "/containers/[]", wantNode: true},
-		{path: "/containers/[]/cdn", wantNode: true, wantRO: true},
+		{path: "/containers/[]/number", wantNode: true, wantRO: true},
 		{path: "/containers/[]/seal"},
 		{path: "/containers/[]/tags/[]", wantNode: true, wantRO: true},
 		{path: "/items", wantNode: true, wantRO: true},
 		{path: "/fees/anything", wantNode: true, wantRO: true},
-		{path: "/codes/hs_0901", wantNode: true, wantRO: true},
+		{path: "/codes/item_1", wantNode: true, wantRO: true},
 		{path: "/codes/other"},
 		{path: "/signedBy", wantNode: true, wantRO: true},
 		{path: "/tree/children/[]/children/[]/code", wantNode: true, wantRO: true},
@@ -142,12 +142,12 @@ func TestReadOnlyForm_Finds(t *testing.T) {
 func TestReadOnlyForm_PropertyAppliesPatternsAndAdditional(t *testing.T) {
 	f := readOnlyFormOf(t, `{
 		"type": "object",
-		"properties": {"hs_code": {"type": "string"}, "other": {"type": "string"}},
-		"patternProperties": {"^hs_": {"readOnly": true}},
+		"properties": {"item_code": {"type": "string"}, "other": {"type": "string"}},
+		"patternProperties": {"^item_": {"readOnly": true}},
 		"additionalProperties": {"readOnly": true}
 	}`)
-	if n := at(f, "/hs_code"); n == nil || !n.readOnly() {
-		t.Errorf("hs_code: want read-only from its pattern")
+	if n := at(f, "/item_code"); n == nil || !n.readOnly() {
+		t.Errorf("item_code: want read-only from its pattern")
 	}
 	if n := at(f, "/other"); n != nil {
 		t.Errorf("other: want nil, additionalProperties doesn't apply to a named property")

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func requestBy(p *authn.Principal, target string, id string) *http.Request {
 	return r
 }
 
-// caseFixture is case C1, of type permit, which office-a's OU holds as officer, with
+// caseFixture is case C1, of type permit, with an applicant and an internal attribute, which office-a's OU holds as officer, with
 // tasks of several roles.
 type caseFixture struct {
 	handler     *CaseHandler
@@ -124,7 +125,8 @@ func newCaseFixture(t *testing.T) caseFixture {
 	kind := "permit"
 	var listFilters []ListFilter
 	repo := fakeCaseRepo{
-		cases:   map[string]Case{"C1": {ID: "C1", Type: &kind, State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now}},
+		cases: map[string]Case{"C1": {ID: "C1", Type: &kind, State: "IN_PROGRESS", CreatedAt: now, UpdatedAt: now,
+			Attributes: map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}, "internal": "x"}}},
 		owners:  map[string]Owner{"C1": {OUHandle: "office-a", Roles: []string{"officer"}}},
 		filters: &listFilters,
 	}
@@ -213,7 +215,8 @@ func TestCaseHandlerListsTheCasesWithTheirType(t *testing.T) {
 	}
 }
 
-// ?q= and ?state= reach the list as its filter; ?q= is trimmed, and nothing sets the type.
+// ?q= and ?state= reach the list as its filter; ?q= is trimmed. Without WithTypes, ?type=
+// is ignored.
 func TestCaseHandlerListFilters(t *testing.T) {
 	for target, want := range map[string]ListFilter{
 		"/api/v1/cases":                         {},
@@ -248,6 +251,68 @@ func TestCaseHandlerRejectsAnUnknownState(t *testing.T) {
 		if len(*f.listFilters) != 0 {
 			t.Errorf("state %q: listed with %+v, want no list", state, *f.listFilters)
 		}
+	}
+}
+
+// typedFixture is newCaseFixture with a handler that takes ?type= for the given types.
+func typedFixture(t *testing.T, types ...string) caseFixture {
+	t.Helper()
+	f := newCaseFixture(t)
+	f.handler = NewCaseHandler(NewService(f.repo, f.tasks, newSet(t, nil, nil)),
+		map[string]string{"officer": "Officer"}, WithTypes(types...))
+	return f
+}
+
+// With WithTypes, ?type= reaches the list as its filter when it names a listed type, with
+// ?q= and ?state= as before. An empty ?type= filters nothing.
+func TestCaseHandlerListFiltersByAListedType(t *testing.T) {
+	for target, want := range map[string]ListFilter{
+		"/api/v1/cases?type=permit":                          {Type: "permit"},
+		"/api/v1/cases?type=licence&state=FINISHED&q=report": {Query: "report", State: "FINISHED", Type: "licence"},
+		"/api/v1/cases?type=":                                {},
+	} {
+		f := typedFixture(t, "permit", "licence")
+		rec := httptest.NewRecorder()
+		f.handler.HandleListCases(rec, requestBy(officer("Officer"), target, ""))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, body %s", target, rec.Code, rec.Body)
+			continue
+		}
+		if !reflect.DeepEqual(*f.listFilters, []ListFilter{want}) {
+			t.Errorf("%s: filters = %+v, want %+v", target, *f.listFilters, want)
+		}
+	}
+}
+
+// A type the host did not list is a bad request, not an empty list, and the error names
+// the listed types. Types match exactly, so case counts.
+func TestCaseHandlerRejectsAnUnlistedType(t *testing.T) {
+	for _, caseType := range []string{"renewal", "PERMIT"} {
+		f := typedFixture(t, "permit", "licence")
+		rec := httptest.NewRecorder()
+		f.handler.HandleListCases(rec, requestBy(officer("Officer"), "/api/v1/cases?type="+caseType, ""))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("type %q: status = %d, want 400", caseType, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "permit, licence") {
+			t.Errorf("type %q: body %s, want it to name the listed types", caseType, rec.Body)
+		}
+		if len(*f.listFilters) != 0 {
+			t.Errorf("type %q: listed with %+v, want no list", caseType, *f.listFilters)
+		}
+	}
+}
+
+// WithTypes with no types leaves ?type= ignored, as without the option.
+func TestCaseHandlerIgnoresTypeWithNoListedTypes(t *testing.T) {
+	f := typedFixture(t)
+	rec := httptest.NewRecorder()
+	f.handler.HandleListCases(rec, requestBy(officer("Officer"), "/api/v1/cases?type=permit", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if !reflect.DeepEqual(*f.listFilters, []ListFilter{{}}) {
+		t.Errorf("filters = %+v, want no type", *f.listFilters)
 	}
 }
 
@@ -375,5 +440,62 @@ func TestCaseHandlerEmptyTokenRole(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("roles %q: status = %d, want 403", roles, rec.Code)
 		}
+	}
+}
+
+// attributesOf returns the "attributes" of the first item of a list response, and of a
+// detail response, as raw JSON values: nil when the response has no such key.
+func attributesOf(t *testing.T, h *CaseHandler) (list, detail map[string]any, listHas, detailHas bool) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.HandleListCases(rec, requestBy(officer("Officer"), "/api/v1/cases", ""))
+	var page struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || len(page.Items) != 1 {
+		t.Fatalf("list: status = %d, body %s", rec.Code, rec.Body)
+	}
+	listAttrs, listHas := page.Items[0]["attributes"].(map[string]any)
+
+	rec = httptest.NewRecorder()
+	h.HandleGetCase(rec, requestBy(officer("Officer"), "/api/v1/cases/C1", "C1"))
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("detail: status = %d, body %s", rec.Code, rec.Body)
+	}
+	detailAttrs, detailHas := body["attributes"].(map[string]any)
+	return listAttrs, detailAttrs, listHas, detailHas
+}
+
+// A handler returns no attributes unless its host names the keys.
+func TestCaseHandlerReturnsNoAttributesByDefault(t *testing.T) {
+	_, _, listHas, detailHas := attributesOf(t, newCaseFixture(t).handler)
+	if listHas || detailHas {
+		t.Errorf("attributes returned without WithAttributes: list %t, detail %t", listHas, detailHas)
+	}
+}
+
+// Only the named keys are returned, whole, in the list and in the detail.
+func TestCaseHandlerReturnsTheNamedAttributes(t *testing.T) {
+	f := newCaseFixture(t)
+	h := NewCaseHandler(NewService(f.repo, f.tasks, newSet(t, nil, nil)),
+		map[string]string{"officer": "Officer"}, WithAttributes("applicant", "absent"))
+	list, detail, listHas, detailHas := attributesOf(t, h)
+	want := map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}}
+	if !listHas || !reflect.DeepEqual(list, want) {
+		t.Errorf("list attributes = %v, want %v", list, want)
+	}
+	if !detailHas || !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail attributes = %v, want %v", detail, want)
+	}
+}
+
+// A case with none of the named keys has no attributes in the response.
+func TestCaseHandlerLeavesOutAttributesTheCaseLacks(t *testing.T) {
+	f := newCaseFixture(t)
+	h := NewCaseHandler(NewService(f.repo, f.tasks, newSet(t, nil, nil)),
+		map[string]string{"officer": "Officer"}, WithAttributes("absent"))
+	if _, _, listHas, detailHas := attributesOf(t, h); listHas || detailHas {
+		t.Errorf("attributes returned for a case without them: list %t, detail %t", listHas, detailHas)
 	}
 }

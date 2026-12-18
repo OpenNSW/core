@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Lanka Software Foundation
 
 // Package server provides shared configuration, OAuth2 scope definitions,
-// and logging setup for OpenNSW platform deployments.
+// logging setup, and HTTP server wiring for OpenNSW platform deployments.
 package server
 
 import (

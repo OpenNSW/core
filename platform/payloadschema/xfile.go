@@ -15,7 +15,7 @@ import (
 	"golang.org/x/text/message"
 )
 
-// xFileRules is the forms' x-file keyword as the trader app's file control
+// xFileRules is the forms' x-file keyword as ui-packages' file control
 // reads it: on a file field, one file ({"type": "string", "format": "file"}) or
 // a list of them ({"type": "array", "items": {"type": "string", "format":
 // "file"}}), as {"x-file": {"accept": ".pdf,.png", "maxFiles": 10}}. Each file
@@ -86,8 +86,8 @@ func maxFilesOf(maxFiles any) *int {
 	return &most
 }
 
-// isFileField reports whether s, a schema, is one the trader app renders with
-// its file control.
+// isFileField reports whether s, a schema, is one ui-packages renders with its
+// file control.
 func isFileField(s map[string]any) bool {
 	isFile := func(s map[string]any) bool { return s["type"] == "string" && s["format"] == "file" }
 	if isFile(s) {
@@ -152,7 +152,7 @@ func (x *xFile) check(value string) *xFileKind {
 }
 
 // accepts reports whether value, a stored file value, matches accept, a
-// comma-separated list, as the trader app's matchesAccept matches a file's
+// comma-separated list, as ui-packages' matchesAccept matches a file's
 // name: "*" and "*/*" match any file, and ".<ext>" a value that ends with it,
 // whatever its case. The value ends with the file's extension, which storage
 // matched to its type on upload. Any other entry names a type, which the value

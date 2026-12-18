@@ -7,10 +7,13 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +32,7 @@ func newMockRepo(t *testing.T) (CaseRepository, sqlmock.Sqlmock) {
 
 var officers = Owner{OUHandle: "office-a", Roles: []string{"officer"}}
 
-var listColumns = []string{"id", "name", "type", "state", "created_at", "updated_at"}
+var listColumns = []string{"id", "name", "type", "state", "created_at", "updated_at", "attributes"}
 
 // ownedFrom1 is owned's text for one role, numbered from $1.
 const ownedFrom1 = `EXISTS (
@@ -45,13 +48,13 @@ func TestListCasesIsTheOwners(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT count(*) FROM cases WHERE `+ownedFrom1)).
 		WithArgs("office-a", "officer").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at`)+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at, cases.attributes`)+
 		`\s+FROM cases\s+WHERE `+regexp.QuoteMeta(ownedFrom1)+
 		`\s+ORDER BY cases.created_at DESC\s+`+regexp.QuoteMeta(`OFFSET $3 LIMIT $4`)).
 		WithArgs("office-a", "officer", 0, 20).
 		WillReturnRows(sqlmock.NewRows(listColumns).
-			AddRow("C2", name, kind, "IN_PROGRESS", created, created).
-			AddRow("C1", nil, nil, "FINISHED", created, created))
+			AddRow("C2", name, kind, "IN_PROGRESS", created, created, []byte(`{"applicant":{"name":"Acme Ltd"}}`)).
+			AddRow("C1", nil, nil, "FINISHED", created, created, nil))
 
 	cases, total, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20)
 	if err != nil || total != 2 || len(cases) != 2 {
@@ -60,8 +63,15 @@ func TestListCasesIsTheOwners(t *testing.T) {
 	if c := cases[0]; c.ID != "C2" || c.Name == nil || *c.Name != name || c.Type == nil || *c.Type != kind || !c.CreatedAt.Equal(created) {
 		t.Errorf("cases[0] = %+v", c)
 	}
+	if got, want := cases[0].Attributes, map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("cases[0].Attributes = %v, want %v", got, want)
+	}
 	if c := cases[1]; c.ID != "C1" || c.Name != nil || c.Type != nil || c.State != "FINISHED" {
 		t.Errorf("cases[1] = %+v", c)
+	}
+	// A NULL column is an empty object, so a caller can always read a key from it.
+	if a := cases[1].Attributes; a == nil || len(a) != 0 {
+		t.Errorf("cases[1].Attributes = %#v, want an empty map", a)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -164,7 +174,7 @@ func TestListCasesPropagatesFailures(t *testing.T) {
 		repo, mock := newMockRepo(t)
 		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 		mock.ExpectQuery(`SELECT cases.id`).WillReturnRows(sqlmock.NewRows(listColumns).
-			AddRow("C1", nil, nil, "IN_PROGRESS", time.Now(), time.Now()).RowError(0, boom))
+			AddRow("C1", nil, nil, "IN_PROGRESS", time.Now(), time.Now(), nil).RowError(0, boom))
 		if _, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want the underlying error", err)
 		}
@@ -188,7 +198,7 @@ func TestCasesOfNoOwner(t *testing.T) {
 }
 
 const getCaseQuery = `
-		SELECT cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at, case_parties.role
+		SELECT cases.id, cases.name, cases.type, cases.state, cases.created_at, cases.updated_at, cases.attributes, case_parties.role
 		FROM cases
 		JOIN case_parties ON case_parties.case_id = cases.id
 		WHERE cases.id = $1 AND case_parties.party_type = 'ou'
@@ -206,8 +216,8 @@ func TestGetCase(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta(getCaseQuery)).
 		WithArgs("C1", "office-a", "officer", "reviewer").
 		WillReturnRows(sqlmock.NewRows(getColumns).
-			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, "officer").
-			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, "reviewer"))
+			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, []byte(`{"applicant":{"name":"Acme Ltd"}}`), "officer").
+			AddRow("C1", "Tea", "permit", "IN_PROGRESS", created, updated, []byte(`{"applicant":{"name":"Acme Ltd"}}`), "reviewer"))
 
 	c, roles, err := repo.GetCase(context.Background(), Owner{OUHandle: "office-a", Roles: []string{"officer", "reviewer"}}, "C1")
 	if err != nil {
@@ -219,6 +229,9 @@ func TestGetCase(t *testing.T) {
 	}
 	if !slices.Equal(roles, []string{"officer", "reviewer"}) {
 		t.Errorf("roles = %v, want officer and reviewer", roles)
+	}
+	if got, want := c.Attributes, map[string]any{"applicant": map[string]any{"name": "Acme Ltd"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Attributes = %v, want %v", got, want)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -253,10 +266,78 @@ func TestGetCasePropagatesFailures(t *testing.T) {
 	t.Run("row", func(t *testing.T) {
 		repo, mock := newMockRepo(t)
 		mock.ExpectQuery(`WHERE cases.id`).WillReturnRows(sqlmock.NewRows(getColumns).
-			AddRow("C1", nil, nil, "IN_PROGRESS", time.Now(), time.Now(), "officer").RowError(0, sql.ErrConnDone))
+			AddRow("C1", nil, nil, "IN_PROGRESS", time.Now(), time.Now(), nil, "officer").RowError(0, sql.ErrConnDone))
 		_, _, err := repo.GetCase(context.Background(), officers, "C1")
 		if !errors.Is(err, sql.ErrConnDone) || errors.Is(err, ErrCaseNotFound) {
 			t.Fatalf("err = %v, want the underlying error", err)
+		}
+	})
+}
+
+// cases.attributes is a JSON object. JSON null reads as an empty one; anything else that
+// is not an object is a failure naming the case, not a case with no attributes.
+func TestAttributesThatAreNotObjects(t *testing.T) {
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	t.Run("null", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`WHERE cases.id`).WillReturnRows(sqlmock.NewRows(getColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(`null`), "officer"))
+		c, _, err := repo.GetCase(context.Background(), officers, "C1")
+		if err != nil || c.Attributes == nil || len(c.Attributes) != 0 {
+			t.Fatalf("attributes = %#v, err = %v, want an empty map", c, err)
+		}
+	})
+	t.Run("list", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT cases.id`).WillReturnRows(sqlmock.NewRows(listColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(`[1]`)))
+		_, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20)
+		if err == nil || !strings.Contains(err.Error(), "case C1: attributes") {
+			t.Fatalf("err = %v, want one naming case C1's attributes", err)
+		}
+	})
+	t.Run("get", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`WHERE cases.id`).WillReturnRows(sqlmock.NewRows(getColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(`"text"`), "officer"))
+		_, _, err := repo.GetCase(context.Background(), officers, "C1")
+		if err == nil || errors.Is(err, ErrCaseNotFound) || !strings.Contains(err.Error(), "case C1: attributes") {
+			t.Fatalf("err = %v, want one naming case C1's attributes", err)
+		}
+	})
+}
+
+// A number keeps its text, so an integer above 2^53 is not rounded and one beyond
+// float64's range, which jsonb stores, does not fail the read.
+func TestAttributesKeepTheirNumbersExact(t *testing.T) {
+	const raw = `{"big":9007199254740993,"huge":1e400,"small":7}`
+	want := map[string]any{"big": json.Number("9007199254740993"), "huge": json.Number("1e400"), "small": json.Number("7")}
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	t.Run("list", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`SELECT count\(\*\) FROM cases`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+		mock.ExpectQuery(`SELECT cases.id`).WillReturnRows(sqlmock.NewRows(listColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(raw)))
+		cases, _, err := repo.ListCases(context.Background(), officers, ListFilter{}, 0, 20)
+		if err != nil || len(cases) != 1 || !reflect.DeepEqual(cases[0].Attributes, want) {
+			t.Fatalf("cases = %+v, err = %v, want attributes %v", cases, err, want)
+		}
+	})
+	t.Run("get", func(t *testing.T) {
+		repo, mock := newMockRepo(t)
+		mock.ExpectQuery(`WHERE cases.id`).WillReturnRows(sqlmock.NewRows(getColumns).
+			AddRow("C1", nil, nil, "IN_PROGRESS", created, created, []byte(raw), "officer"))
+		c, _, err := repo.GetCase(context.Background(), officers, "C1")
+		if err != nil || !reflect.DeepEqual(c.Attributes, want) {
+			t.Fatalf("case = %+v, err = %v, want attributes %v", c, err, want)
+		}
+	})
+	// The response carries the numbers as they were stored.
+	t.Run("response", func(t *testing.T) {
+		out, err := json.Marshal(want)
+		if err != nil || string(out) != `{"big":9007199254740993,"huge":1e400,"small":7}` {
+			t.Fatalf("json = %s, err = %v", out, err)
 		}
 	})
 }

@@ -27,7 +27,7 @@ const compareForm = `{
 			"items": {
 				"type": "object",
 				"properties": {
-					"cdn": {"type": "string", "readOnly": true},
+					"number": {"type": "string", "readOnly": true},
 					"size": {"type": "string", "readOnly": true},
 					"seal": {"type": "string"},
 					"marks": {"type": "array", "items": {"type": "object", "properties": {"code": {"type": "string", "readOnly": true}, "text": {"type": "string"}}}}
@@ -118,17 +118,17 @@ func TestReadOnlyViolations_SingleValues(t *testing.T) {
 // The design's lists: two stored rows whose read-only values are C-01 and
 // C-02, under each combination of the list's switches.
 func TestReadOnlyViolations_Lists(t *testing.T) {
-	const stored = `{"containers": [{"cdn": "C-01", "size": "20"}, {"cdn": "C-02", "size": "40"}]}`
+	const stored = `{"containers": [{"number": "C-01", "size": "20"}, {"number": "C-02", "size": "40"}]}`
 	const (
-		asStored      = `{"containers": [{"cdn": "C-01", "size": "20", "seal": "S1"}, {"cdn": "C-02", "size": "40"}]}`
-		reordered     = `{"containers": [{"cdn": "C-02", "size": "40"}, {"cdn": "C-01", "size": "20"}]}`
-		plusNew       = `{"containers": [{"cdn": "C-01", "size": "20"}, {"cdn": "C-02", "size": "40"}, {"seal": "S3"}]}`
-		oneRemoved    = `{"containers": [{"cdn": "C-02", "size": "40"}]}`
-		blankedOut    = `{"containers": [{"cdn": "C-01", "size": "20"}, {"seal": "S2"}]}`
-		changed       = `{"containers": [{"cdn": "C-01", "size": "20"}, {"cdn": "C-99", "size": "40"}]}`
-		partlyChanged = `{"containers": [{"cdn": "C-01", "size": "20"}, {"cdn": "C-02", "size": "20"}]}`
-		duplicated    = `{"containers": [{"cdn": "C-01", "size": "20"}, {"cdn": "C-01", "size": "20"}]}`
-		newWithValue  = `{"containers": [{"cdn": "C-01", "size": "20"}, {"cdn": "C-02", "size": "40"}, {"cdn": "C-03"}]}`
+		asStored      = `{"containers": [{"number": "C-01", "size": "20", "seal": "S1"}, {"number": "C-02", "size": "40"}]}`
+		reordered     = `{"containers": [{"number": "C-02", "size": "40"}, {"number": "C-01", "size": "20"}]}`
+		plusNew       = `{"containers": [{"number": "C-01", "size": "20"}, {"number": "C-02", "size": "40"}, {"seal": "S3"}]}`
+		oneRemoved    = `{"containers": [{"number": "C-02", "size": "40"}]}`
+		blankedOut    = `{"containers": [{"number": "C-01", "size": "20"}, {"seal": "S2"}]}`
+		changed       = `{"containers": [{"number": "C-01", "size": "20"}, {"number": "C-99", "size": "40"}]}`
+		partlyChanged = `{"containers": [{"number": "C-01", "size": "20"}, {"number": "C-02", "size": "20"}]}`
+		duplicated    = `{"containers": [{"number": "C-01", "size": "20"}, {"number": "C-01", "size": "20"}]}`
+		newWithValue  = `{"containers": [{"number": "C-01", "size": "20"}, {"number": "C-02", "size": "40"}, {"number": "C-03"}]}`
 	)
 	added := Violation{"/containers/2", msgRowAdded}
 	removed := Violation{"/containers", msgRowsRemoved}
@@ -177,12 +177,12 @@ func TestReadOnlyViolations_Lists(t *testing.T) {
 // Rows pair with stored rows the same values, so identical stored rows can't
 // be told apart, and needn't be.
 func TestReadOnlyViolations_IdenticalStoredRows(t *testing.T) {
-	const stored = `{"containers": [{"cdn": "C-01"}, {"cdn": "C-01"}]}`
-	if got := readOnlyViolationsOf(t, listUI(false, false), stored, `{"containers": [{"cdn": "C-01", "seal": "B"}, {"cdn": "C-01", "seal": "A"}]}`); got != nil {
+	const stored = `{"containers": [{"number": "C-01"}, {"number": "C-01"}]}`
+	if got := readOnlyViolationsOf(t, listUI(false, false), stored, `{"containers": [{"number": "C-01", "seal": "B"}, {"number": "C-01", "seal": "A"}]}`); got != nil {
 		t.Errorf("both rows back: violations = %v, want none", got)
 	}
 	want := []Violation{{"/containers", msgRowsRemoved}}
-	if got := readOnlyViolationsOf(t, listUI(false, false), stored, `{"containers": [{"cdn": "C-01"}]}`); !reflect.DeepEqual(got, want) {
+	if got := readOnlyViolationsOf(t, listUI(false, false), stored, `{"containers": [{"number": "C-01"}]}`); !reflect.DeepEqual(got, want) {
 		t.Errorf("one row back: violations = %v, want %v", got, want)
 	}
 }
@@ -190,18 +190,18 @@ func TestReadOnlyViolations_IdenticalStoredRows(t *testing.T) {
 // A list inside rows follows the same rule within each paired row, and inside
 // a new row everything is new.
 func TestReadOnlyViolations_ListInsideRows(t *testing.T) {
-	const stored = `{"containers": [{"cdn": "C-01", "marks": [{"code": "M1", "text": "a"}]}]}`
+	const stored = `{"containers": [{"number": "C-01", "marks": [{"code": "M1", "text": "a"}]}]}`
 	tests := []struct {
 		name      string
 		submitted string
 		want      []Violation
 	}{
-		{"as stored, its text edited", `{"containers": [{"cdn": "C-01", "marks": [{"code": "M1", "text": "b"}]}]}`, nil},
-		{"a mark added", `{"containers": [{"cdn": "C-01", "marks": [{"code": "M1"}, {"text": "new"}]}]}`, nil},
-		{"a mark changed", `{"containers": [{"cdn": "C-01", "marks": [{"code": "M9"}]}]}`,
+		{"as stored, its text edited", `{"containers": [{"number": "C-01", "marks": [{"code": "M1", "text": "b"}]}]}`, nil},
+		{"a mark added", `{"containers": [{"number": "C-01", "marks": [{"code": "M1"}, {"text": "new"}]}]}`, nil},
+		{"a mark changed", `{"containers": [{"number": "C-01", "marks": [{"code": "M9"}]}]}`,
 			[]Violation{{"/containers/0/marks/0", msgRowUnknown}}},
-		{"a new row with a new mark", `{"containers": [{"cdn": "C-01", "marks": [{"code": "M1"}]}, {"marks": [{"text": "x"}]}]}`, nil},
-		{"a new row with a mark the server sent", `{"containers": [{"cdn": "C-01", "marks": [{"code": "M1"}]}, {"marks": [{"code": "M1"}]}]}`,
+		{"a new row with a new mark", `{"containers": [{"number": "C-01", "marks": [{"code": "M1"}]}, {"marks": [{"text": "x"}]}]}`, nil},
+		{"a new row with a mark the server sent", `{"containers": [{"number": "C-01", "marks": [{"code": "M1"}]}, {"marks": [{"code": "M1"}]}]}`,
 			[]Violation{{"/containers/1/marks/0", msgRowUnknown}}},
 	}
 	for _, tt := range tests {
@@ -280,13 +280,13 @@ func TestReadOnlyViolations_NoReadOnlyValues(t *testing.T) {
 // Violations name the rule, never a stored or submitted value.
 func TestReadOnlyViolations_KeepValuesOut(t *testing.T) {
 	got := readOnlyViolationsOf(t, listUI(false, false),
-		`{"reference": "STORED-SECRET", "containers": [{"cdn": "STORED-CDN"}]}`,
-		`{"reference": "SENT-SECRET", "containers": [{"cdn": "SENT-CDN"}, {"seal": "SENT-SEAL"}]}`)
+		`{"reference": "STORED-SECRET", "containers": [{"number": "STORED-NUMBER"}]}`,
+		`{"reference": "SENT-SECRET", "containers": [{"number": "SENT-NUMBER"}, {"seal": "SENT-SEAL"}]}`)
 	if len(got) == 0 {
 		t.Fatal("want violations")
 	}
 	for _, v := range got {
-		for _, secret := range []string{"SECRET", "CDN", "SEAL"} {
+		for _, secret := range []string{"SECRET", "NUMBER", "SEAL"} {
 			if strings.Contains(v.Path+v.Message, secret) {
 				t.Errorf("violation %v carries a value", v)
 			}
