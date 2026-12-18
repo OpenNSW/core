@@ -27,12 +27,14 @@ type store interface {
 	// ErrCompanyNotFound when there is no company with id.
 	ReplaceData(ctx context.Context, id string, data []byte) error
 
-	// UpdateFields sets the fields that are non-nil and the company's UpdatedAt. It returns
+	// UpdateFields sets the fields that are non-nil and the company's UpdatedAt, in one
+	// statement. It returns
 	// ErrCompanyNotFound when there is no company with id, and ErrOUHandleConflict when another
 	// company has the OU handle.
 	UpdateFields(ctx context.Context, id string, fields CompanyFieldsUpdate) error
 
-	// Insert adds record and sets its CreatedAt and UpdatedAt from the record stored.
+	// Insert adds record and sets its CreatedAt and UpdatedAt from the record stored. It
+	// returns ErrCompanyConflict when another company has its ID or OU handle.
 	Insert(ctx context.Context, record *Record) error
 
 	// Upsert adds record, or replaces every field but its ID and CreatedAt when a company

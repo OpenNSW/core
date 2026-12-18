@@ -41,13 +41,17 @@ func (r Roles) MarshalJSON() ([]byte, error) {
 }
 
 // normalizeRoles returns roles with each role trimmed and duplicates dropped, in their first
-// order, and never nil. It refuses a blank role.
+// order, and never nil. It refuses a blank role with ErrBlankRole, and one holding a NUL
+// character or invalid UTF-8 with ErrInvalidCompanyData.
 func normalizeRoles(roles []string) (Roles, error) {
 	out := make(Roles, 0, len(roles))
 	for _, role := range roles {
 		role = strings.TrimSpace(role)
 		if role == "" {
 			return nil, ErrBlankRole
+		}
+		if err := checkStorable("role", role); err != nil {
+			return nil, err
 		}
 		if !slices.Contains(out, role) {
 			out = append(out, role)
@@ -56,13 +60,15 @@ func normalizeRoles(roles []string) (Roles, error) {
 	return out, nil
 }
 
-// CompanyFieldsUpdate carries optional updates to a company's mutable core fields, for use with
+// CompanyFieldsUpdate carries optional updates to a company's mutable fields, for use with
 // Service.UpdateCompanyFields. A nil field means "leave unchanged"; a non-nil field's value fully
 // replaces the current one.
 type CompanyFieldsUpdate struct {
 	Name     *string
 	OUHandle *string
 	Roles    *[]string
+	// Data, when non-nil, replaces the company's data. It must be a JSON object.
+	Data json.RawMessage
 }
 
 // ListFilter narrows the set returned by Service.ListCompanies. Nil fields mean "no filter".
