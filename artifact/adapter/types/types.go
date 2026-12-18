@@ -78,7 +78,7 @@ type StepTemplate struct {
 	PluginType       string            `json:"task_type"`
 	PluginProperties json.RawMessage   `json:"plugin_properties"`          // plugin-specific config
 	OutputNamespace  string            `json:"output_namespace,omitempty"` // top-level slot in TaskRecord.Data where CompleteTaskStep payloads are written
-	Extensions       []ExtensionConfig `json:"extensions,omitempty"`       // list of extensions to run during CompleteTaskStep
+	Extensions       []ExtensionConfig `json:"extensions,omitempty"`       // extensions CompleteTaskStep and SaveDraft run, each in its phase and mode
 	// Draft, when set, lets SaveDraft store partial input for the step under OutputNamespace
 	// without completing it. A step without it does not accept drafts.
 	Draft *DraftConfig `json:"draft,omitempty"`

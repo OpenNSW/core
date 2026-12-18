@@ -85,6 +85,7 @@ type StepTemplate struct {
 | `task_type`         | yes                     | **Plugin lookup key.** Must match the string used in `pluginsReg.Register(taskType, plugin)`.                                                                                                         |
 | `plugin_properties` | varies                  | Free-form JSON passed verbatim to the plugin's `Execute`. Shape is owned by the plugin.                                                                                                               |
 | `output_namespace`  | for submission steps | Top-level slot in `TaskRecord.Data` where `CompleteTaskStep` payloads are written. Required for any step that accepts an external submission. Without it, submitted payloads are dropped (logged). |
+| `extensions`        | no                      | Extensions to run when the step is submitted or a draft is saved: `{"id", "phase", "mode", "properties"}` each (see [Extensions](#extensions)). A `mode` other than `SYNC` or `ASYNC` fails the template's load. |
 | `draft`             | no                      | `{"command": "save_as_draft"}` lets `SaveDraft` store partial input for the step without completing it (see below). Needs `output_namespace`; the template fails to load otherwise. |
 
 ### Drafts
@@ -102,6 +103,26 @@ A step with `draft` accepts `SaveDraft(ctx, taskID, stepID, payload)`. The paylo
   "draft": { "command": "save_as_draft" }
 }
 ```
+
+### Extensions
+
+Each entry names a registered extension (`id`), the lifecycle point it runs at (`phase`), how it runs (`mode`), and its own configuration (`properties`, passed verbatim):
+
+```json
+"extensions": [
+  { "id": "authz", "phase": "PRE_RESUME", "properties": { "PENDING_USER": { "submit": ["applicant"] } } },
+  { "id": "notify-agent", "phase": "POST_RESUME" }
+]
+```
+
+| Field        | Required | Values |
+|--------------|----------|--------|
+| `id`         | yes      | The id the extension is registered under in the extensions registry. |
+| `phase`      | yes      | `PRE_RESUME` (before the step resumes; can refuse the call) or `POST_RESUME` (after the submission is accepted). |
+| `mode`       | no       | `SYNC` (the call waits) or `ASYNC` (handed off; the call does not wait). Defaults to `SYNC` for `PRE_RESUME` and `ASYNC` for `POST_RESUME`. Upper case only. |
+| `properties` | no       | Free-form JSON owned by the extension. |
+
+Leave `mode` out unless you mean to change how an extension runs: an authorization extension must stay `SYNC`. What each combination does is in the integration guide's [How extensions run](integration-guide.md#how-extensions-run).
 
 **Example** (`demo/templates/subtask_demo_generic_user_input.json`):
 

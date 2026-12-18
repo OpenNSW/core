@@ -340,12 +340,14 @@ func (tm *TaskManager) StartTaskStep(ctx context.Context, payload engine.TaskPay
 func (tm *TaskManager) CompleteTaskStep(ctx context.Context, taskID, stepID string, payload map[string]any) error {
     // 0. stepID is required (ErrStepIDRequired → 400)
     // 1. Pre-check the row: task not completed and stepID is the active step (else ErrStaleStep → 409)
-    // 2. Pre-resume extensions on copies of the record and payload (authz, validation). With
-    //    WithRequiredPreResumeExtensions, a template missing a required one is refused first (ErrStepNotGuarded → 403)
+    // 2. Pre-resume extensions on copies of the record and payload (authz, validation): SYNC ones (the
+    //    default) inline, able to refuse the call; then any ASYNC ones to the Dispatcher. With
+    //    WithRequiredPreResumeExtensions, a template missing a required SYNC one is refused first (ErrStepNotGuarded → 403)
     // 3. TemporalManager.CompleteActivation(TaskWorkflowID, stepID, payload). Exactly one caller wins;
     //    a step that is not pending fails with ErrStaleStep and nothing is written
     // 4. PersistSubmission (state ADVANCING, seq+1), guarded; 0 rows is success
-    // 5. Post-resume extensions handed to the Dispatcher (a goroutine by default), best effort
+    // 5. Post-resume extensions by their mode: ASYNC (the default) to the Dispatcher (a goroutine by
+    //    default), SYNC awaited; errors logged either way
 }
 ```
 
@@ -378,20 +380,40 @@ tm := orchestrator.NewTaskManager(db, registry, pluginsRegistry, extensionsRegis
     orchestrator.WithRequiredPreResumeExtensions("authz"))
 ```
 
-Both methods then refuse, with `ErrStepNotGuarded` and before anything runs or is written, a step whose template does not declare every required id in its `PRE_RESUME` phase, and every step when the extensions registry is nil. A required extension that is declared but not registered is refused too, as any unregistered `PRE_RESUME` extension is. It is off by default. Turn it on once every template that parks declares the extension; any that doesn't can no longer be completed.
+Both methods then refuse, with `ErrStepNotGuarded` and before anything runs or is written, a step whose template does not declare every required id as a `SYNC` extension of its `PRE_RESUME` phase (`SYNC` is the default there, so leave `mode` out), and every step when the extensions registry is nil. A required id declared `ASYNC` does not count, since it cannot refuse the call. A required extension that is declared but not registered is refused too, as any unregistered `SYNC` `PRE_RESUME` extension is. It is off by default. Turn it on once every template that parks declares the extension; any that doesn't can no longer be completed.
 
 ### How extensions run
 
-The orchestrator, not the extension, decides how a phase runs:
+The step template sets two things for each extension. The extension's code sets neither:
 
-| Phase | Policy | Errors |
-|---|---|---|
-| `PRE_RESUME` | guard: inline, before the step resumes | refuse the call |
-| `POST_RESUME` | notify: handed to the `Dispatcher` after the submission is accepted | logged |
+- **`phase`**: where in the lifecycle it runs.
+- **`mode`**: whether the call waits for it. `SYNC` runs it inline; `ASYNC` hands it to the `Dispatcher` and the call carries on. Leave it out to use the phase's default.
 
-Every extension gets deep copies of the record and payload. Its context carries an `extensions.Invocation` (read it with `extensions.InvocationFrom(ctx)`) naming the phase it runs in.
+```json
+"extensions": [
+  { "id": "authz",        "phase": "PRE_RESUME" },
+  { "id": "audit",        "phase": "POST_RESUME", "mode": "SYNC" },
+  { "id": "notify-agent", "phase": "POST_RESUME" }
+]
+```
 
-By default each notify run gets its own goroutine, and a process that stops first loses it. To bound concurrency, recover panics, or run notifications inline in tests, pass your own:
+| Phase | Default mode | `SYNC` | `ASYNC` |
+|---|---|---|---|
+| `PRE_RESUME` | `SYNC` | inline, before the step resumes; an error refuses the call | dispatched before the step resumes; errors are logged |
+| `POST_RESUME` | `ASYNC` | inline, after the submission is accepted; errors are logged | dispatched after the submission is accepted; errors are logged |
+
+Only a `SYNC` extension in `PRE_RESUME` can refuse the call. `POST_RESUME` runs after the step has advanced, which cannot be undone. A declared extension that is not registered is treated like one that failed.
+
+Within a phase the `SYNC` extensions run first, in the order declared. The `ASYNC` ones are dispatched only once every `SYNC` one has passed, so nothing is announced for a call that was refused.
+
+Every extension gets deep copies of the record and payload. The `SYNC` and the `ASYNC` extensions of a phase get separate copies, so one group never sees what the other changed. Its context carries an `extensions.Invocation` (read it with `extensions.InvocationFrom(ctx)`) naming the phase it runs in.
+
+`mode` must be `SYNC` or `ASYNC`, in upper case; a step template with any other value fails to load. Before overriding a default:
+
+- **`PRE_RESUME` with `ASYNC` does not guard.** Never use it for authorization: a required extension declared `ASYNC` is refused with `ErrStepNotGuarded` (see [Requiring an authorization extension](#requiring-an-authorization-extension)). It also runs before the workflow accepts the step, so it can report a submission that is then rejected as stale, and it runs on every draft save.
+- **`POST_RESUME` with `SYNC` adds its time to the call.** It runs on the request's context, so a caller that hangs up cancels it. Its errors still do not reach the caller.
+
+By default each `ASYNC` run gets its own goroutine, and a process that stops first loses it. To bound concurrency, recover panics, or run `ASYNC` extensions inline in tests, pass your own:
 
 ```go
 tm := orchestrator.NewTaskManager(..., orchestrator.WithDispatcher(orchestrator.DispatcherFunc(
@@ -399,7 +421,7 @@ tm := orchestrator.NewTaskManager(..., orchestrator.WithDispatcher(orchestrator.
 )))
 ```
 
-Anything that must happen belongs in a workflow step, not a notify extension.
+Anything that must happen belongs in a workflow step, not in an extension that cannot refuse the call.
 
 ## What `HandleTaskCompletion` does
 
