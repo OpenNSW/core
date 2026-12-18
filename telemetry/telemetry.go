@@ -30,6 +30,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 	oteltrace "go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 // TraceIDHeader is the response header Handler sets to the request's trace ID
@@ -131,9 +132,11 @@ func Start(ctx context.Context, cfg Config) (*Provider, error) {
 	}
 
 	p.shutdown = func(ctx context.Context) error {
+		// Shut down in reverse registration order (logs, metrics, traces) so
+		// failure logs flush before another signal can exhaust the deadline.
 		var errs []error
-		for _, shutdown := range shutdowns {
-			errs = append(errs, shutdown(ctx))
+		for i := len(shutdowns) - 1; i >= 0; i-- {
+			errs = append(errs, shutdowns[i](ctx))
 		}
 		return errors.Join(errs...)
 	}
@@ -151,6 +154,15 @@ type HandlerOption func(*handlerConfig)
 
 type handlerConfig struct {
 	trustedParent func(*http.Request) bool // nil: every request is public
+	skipTraces    func(*http.Request) bool // nil: every request is traced
+}
+
+// WithSkipTracesFunc skips server spans for requests where skip returns true
+// while still recording HTTP server metrics (for example, GET/HEAD /health
+// readiness probes). Like WithTrustedParentFunc, skip runs before the wrapped
+// handler and sees the raw request.
+func WithSkipTracesFunc(skip func(*http.Request) bool) HandlerOption {
+	return func(c *handlerConfig) { c.skipTraces = skip }
 }
 
 // WithTrustedParent makes the handler continue the caller's trace from an
@@ -202,7 +214,25 @@ func (p *Provider) Handler(operation string, next http.Handler, opts ...HandlerO
 		public = func(r *http.Request) bool { return !trusted(r) }
 	}
 	otelOpts = append(otelOpts, otelhttp.WithPublicEndpointFn(public))
-	return otelhttp.NewHandler(inner, operation, otelOpts...)
+	instrumented := otelhttp.NewHandler(inner, operation, otelOpts...)
+	if hc.skipTraces == nil {
+		return instrumented
+	}
+	// A filter would remove metrics as well as traces. Give skipped requests a
+	// no-op tracer so HTTP metrics remain available.
+	noTrace := otelhttp.NewHandler(inner, operation,
+		otelhttp.WithMeterProvider(p.mp),
+		otelhttp.WithTracerProvider(tracenoop.NewTracerProvider()),
+		otelhttp.WithPropagators(propagator),
+		otelhttp.WithPublicEndpointFn(public),
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hc.skipTraces(r) {
+			noTrace.ServeHTTP(w, r)
+			return
+		}
+		instrumented.ServeHTTP(w, r)
+	})
 }
 
 // Routes wraps a mux so its matched pattern reaches Handler's metrics as

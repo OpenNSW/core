@@ -66,12 +66,12 @@ func TestCompile_Validate(t *testing.T) {
 		{name: "undeclared field accepted", payload: `{"outcome": "approve", "extra": 1}`},
 		{name: "valid date", payload: `{"outcome": "approve", "inspection_date": "2026-02-28"}`},
 		{name: "impossible date", payload: `{"outcome": "approve", "inspection_date": "2026-02-30"}`, wantErr: true},
-		{name: "time without timezone, as the trader app sends", payload: `{"outcome": "approve", "inspection_time": "10:00:00"}`},
-		{name: "time with timezone", payload: `{"outcome": "approve", "inspection_time": "10:00:00+05:30"}`},
+		{name: "time without timezone, as the browser sends", payload: `{"outcome": "approve", "inspection_time": "10:00:00"}`},
+		{name: "time with timezone", payload: `{"outcome": "approve", "inspection_time": "10:00:00+01:00"}`},
 		{name: "time out of range", payload: `{"outcome": "approve", "inspection_time": "24:00:00"}`, wantErr: true},
 		{name: "time without seconds", payload: `{"outcome": "approve", "inspection_time": "10:00"}`, wantErr: true},
-		{name: "valid email", payload: `{"outcome": "approve", "email": "trader@example.lk"}`},
-		{name: "email without a dot in the domain", payload: `{"outcome": "approve", "email": "trader@localhost"}`, wantErr: true},
+		{name: "valid email", payload: `{"outcome": "approve", "email": "user@example.com"}`},
+		{name: "email without a dot in the domain", payload: `{"outcome": "approve", "email": "user@localhost"}`, wantErr: true},
 		{name: "unknown format ignored", payload: `{"outcome": "approve", "invoice": "anything"}`},
 		{name: "draft-07 dependencies applied", payload: `{"outcome": "approve", "courier": "DHL"}`, wantErr: true},
 	}
@@ -140,14 +140,14 @@ func TestValidateEmail(t *testing.T) {
 		value string
 		valid bool
 	}{
-		{"trader@example.lk", true},
+		{"user@example.com", true},
 		{"first.last+tag@mail.example.com", true},
-		{"TRADER@EXAMPLE.LK", true},
-		{"trader@localhost", false},
-		{"trader@-example.lk", false},
-		{".trader@example.lk", false},
-		{"trader@@example.lk", false},
-		{"trader", false},
+		{"USER@EXAMPLE.COM", true},
+		{"user@localhost", false},
+		{"user@-example.com", false},
+		{".user@example.com", false},
+		{"user@@example.com", false},
+		{"user", false},
 	}
 	for _, tt := range tests {
 		if err := validateEmail(tt.value); (err == nil) != tt.valid {
@@ -170,8 +170,8 @@ const dateLimitSchema = `{
 	}
 }`
 
-// The cases match what the trader app's Ajv (JSON Forms' createAjv, $data on)
-// accepts and refuses.
+// The cases match what JSON Forms' Ajv (createAjv, $data on) accepts and
+// refuses.
 func TestAjvDateLimit(t *testing.T) {
 	compiled, err := compile([]byte(dateLimitSchema))
 	if err != nil {

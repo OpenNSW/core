@@ -39,6 +39,21 @@ func WithAuthenticator(a auth.Authenticator) Option {
 	}
 }
 
+// TransportWrapper wraps a client's underlying http.RoundTripper (for example
+// with metrics or tracing instrumentation). base is never nil.
+type TransportWrapper func(base http.RoundTripper) http.RoundTripper
+
+// WithTransportWrapper wraps the client's underlying HTTP transport after all
+// other client options (such as WithClientCertificateFiles) have configured it.
+// A nil wrapper is ignored.
+func WithTransportWrapper(wrap TransportWrapper) Option {
+	return func(c *Client) {
+		if wrap != nil {
+			c.transportWrapper = wrap
+		}
+	}
+}
+
 // WithClientCertificate presents a fixed certificate during the TLS handshake
 // (mTLS). For material that rotates on disk, prefer WithClientCertificateFiles.
 func WithClientCertificate(cert tls.Certificate) Option {

@@ -258,3 +258,47 @@ func TestRolesOfSkipsTheQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+const wantHolderOf = `SELECT party_type, party_id FROM case_parties WHERE case_id = $1 AND role = $2`
+
+func TestHolderOf(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectQuery(regexp.QuoteMeta(wantHolderOf)).WithArgs("C1", "applicant").
+		WillReturnRows(sqlmock.NewRows([]string{"party_type", "party_id"}).AddRow(TypeOU, "acme"))
+
+	got, err := NewRepository(db).HolderOf(context.Background(), "C1", "applicant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || *got != OU("acme") {
+		t.Errorf("holder = %+v, want OU acme", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A role no party holds, or a case that does not exist, has no holder, and that is not an error.
+func TestHolderOfNone(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectQuery(regexp.QuoteMeta(wantHolderOf)).WithArgs("C1", "agent").
+		WillReturnRows(sqlmock.NewRows([]string{"party_type", "party_id"}))
+
+	got, err := NewRepository(db).HolderOf(context.Background(), "C1", "agent")
+	if err != nil || got != nil {
+		t.Fatalf("holder = %+v, err = %v; want none", got, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHolderOfPropagatesFailures(t *testing.T) {
+	db, mock := newMockDB(t)
+	boom := errors.New("connection refused")
+	mock.ExpectQuery(regexp.QuoteMeta(wantHolderOf)).WillReturnError(boom)
+
+	if _, err := NewRepository(db).HolderOf(context.Background(), "C1", "applicant"); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the underlying error", err)
+	}
+}

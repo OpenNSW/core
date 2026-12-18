@@ -1,13 +1,13 @@
 # Payload schema validation extension
 
 A `PRE_RESUME` task extension that checks a step submission against the JSON Schema of
-the form the user filled in. The trader app already validates every form in the
-browser; this extension applies the same schema on the server, so a call that skips the
+the form the user filled in. Forms are already validated in the browser, by JSON Forms'
+Ajv; this extension applies the same schema on the server, so a call that skips the
 browser is held to the same rules.
 
 It runs wherever core runs `PRE_RESUME` extensions for a step that lists it: submissions
-(`POST /api/v1/tasks/{id}/steps/{stepId}`), callbacks (`POST /api/v1/callbacks/{token}`)
-and draft saves (`PUT /api/v1/tasks/{id}/steps/{stepId}/draft`).
+(`tasks.HTTPHandler.HandleCompleteTaskStep`), callbacks (`HandleCompleteTaskStepByToken`)
+and draft saves (`HandleSaveDraft`).
 
 ## Enabling it on a step
 
@@ -16,17 +16,17 @@ List the extension on the step template, naming the form a submission must match
 
 ```json
 {
-  "id": "npqs-application-review--officer-review",
+  "id": "application-review--officer-review",
   "task_type": "USER_INPUT",
   "output_namespace": "reviewform",
   "plugin_properties": {
-    "user_jsonforms_id": "npqs-apply-phyto-cert--reviewer-form"
+    "user_jsonforms_id": "application-review--reviewer-form"
   },
   "extensions": [
     {
       "id": "payload_schema",
       "phase": "PRE_RESUME",
-      "properties": { "form": "npqs-apply-phyto-cert--reviewer-form" }
+      "properties": { "form": "application-review--reviewer-form" }
     }
   ]
 }
@@ -42,8 +42,7 @@ that step, so the artifacts must not list it before a release that has it is dep
 ## What it checks
 
 The submission, without core's system keys (those prefixed `__`, such as `__command`), is
-validated against the form's `schema`, read the way the trader app's Ajv instance reads
-it:
+validated against the form's `schema`, read the way JSON Forms' Ajv instance reads it:
 
 - draft-07 when the schema declares no `$schema`;
 - formats asserted, with ajv-formats' rules for `time` (timezone optional) and `email`
@@ -67,7 +66,7 @@ task data, which core fills when the step starts and replaces with a draft or a
 submission.
 
 - **A single value:** one the step stores comes back unchanged; one it doesn't is left
-  out, or sent as its schema `default`, which the trader app fills in by itself. A list
+  out, or sent as its schema `default`, which the browser fills in by itself. A list
   or object marked `readOnly` as a whole comes back exactly as stored.
 - **A list whose rows hold read-only values:** rows pair with the stored rows by those
   values, in any order, taking a missing one as its default on both sides; paired rows
@@ -87,7 +86,7 @@ which the library drops; a `readOnly` beside a `$ref` is kept.
 
 ### File fields (`x-file`)
 
-A file field is one the trader app's file control renders: one file
+A file field is one ui-packages' file control renders: one file
 (`{"type": "string", "format": "file"}`) or a list of them (`{"type": "array", "items":
 {"type": "string", "format": "file"}}`). Its `x-file` rules are checked against the stored
 values the submission carries, wherever the schema applies to the field, in list rows and
@@ -102,13 +101,13 @@ conditional parts too. Nothing is looked up in storage:
 ```
 
 - **An empty value names no file** and fails with `empty value instead of a file`; the
-  trader app drops a field that holds no file rather than sending `""`.
+  file control drops a field that holds no file rather than sending `""`.
 - **`accept`** is matched as the file control matches a file's name, against the stored
   value: `*` and `*/*` take any file, and `.<ext>` a value that ends with it, in any case.
   The value ends with the file's extension, which storage matched to its type on upload:
-  on TNSW it is the storage key, and on an agency the owning service's reference, which
-  carries the extension too. An entry that names a type (`image/*`, `application/pdf`)
-  matches nothing, as the value doesn't carry the type.
+  a storage key carries it, and so does a reference from the service that holds the
+  file. An entry that names a type (`image/*`, `application/pdf`) matches nothing, as
+  the value doesn't carry the type.
 - **`maxFiles`** is the most files a list may hold.
 - **Read-only values aren't checked.** A value the read-only check holds (one whose
   schemas, or those of a value holding it, mark it `readOnly`) must come back as the step
@@ -123,6 +122,44 @@ means to the file control: an `accept` set to something other than text takes no
 (`null` counts as not set), and a `maxFiles` given as text is the number JavaScript reads
 it as, or no limit.
 
+### Search fields (`x-search`)
+
+A search field takes its value from a search service: a field of type `string`, or of
+type `object` holding the value in its `value` member, or a list's `items` of either type,
+whose `x-search.service` names the service. Its value must be one the service offers:
+
+```json
+"colour": {
+  "type": "string",
+  "x-search": { "service": "lists", "params": { "id": "colours" } }
+}
+```
+
+- The host implements a `SearchValidator` for each service, over the service's own lookup,
+  and passes them to `Register` in a `SearchValidators` map keyed by service name. Its
+  `Offers` method is given a `SearchQuery`: the task's manifest version, the field's
+  `x-search.params` and the value.
+- An object without a text `value` is refused. A missing field is left to `required`, a
+  value of another type to `type`, and an object's label isn't checked. Read-only values
+  aren't checked either: they must come back as the step stored them.
+- A form naming a service with no validator doesn't compile, so every submission on its
+  step fails with a `500`, drafts included. So does a submission whose value a validator
+  can't look up.
+
+```go
+type lists struct{ store ListStore }
+
+// Offers reports whether q.Value is in the list q.Params["id"] names.
+func (l lists) Offers(ctx context.Context, q payloadschema.SearchQuery) (bool, error) {
+	id, _ := q.Params["id"].(string)
+	return l.store.Has(ctx, id, q.Value)
+}
+
+payloadschema.Register(extensions, formOf, namespaceOf, payloadschema.SearchValidators{
+	"lists": lists{store: store},
+})
+```
+
 ## Outcome
 
 - **Matches:** the step goes ahead.
@@ -133,8 +170,9 @@ it as, or no limit.
   server disagree on, or a call that skipped the browser.
 - **Misconfigured** (no `form` in the extension's properties, an unknown form, a form
   without a `schema`, a schema that doesn't compile, a `readOnly` where the check doesn't
-  follow it, or read-only values on a step without an `output_namespace`): `500`. The
-  extension fails closed; it never lets a submission through unchecked.
+  follow it, read-only values on a step without an `output_namespace`, or a search field
+  that can't be checked): `500`. The extension fails closed; it never lets a submission
+  through unchecked.
 
 ## Drafts
 
@@ -153,3 +191,6 @@ command is validated in full.
   (`storage.maxUploadBytes`).
 - What a file holds, and whether its upload was made: a file is checked by its stored
   value alone, whose extension is the one it was uploaded with.
+- `x-search.dependsOn`, which narrows a search field's values by a sibling field's value:
+  a validator isn't given the sibling's value.
+- A search field's label.

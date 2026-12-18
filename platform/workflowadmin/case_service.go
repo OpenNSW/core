@@ -27,8 +27,12 @@ type FlowLister interface {
 
 // CaseRow is the case itself, in the admin's view of it.
 type CaseRow struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+	// Type is the kind of case, a value the host defines; empty when the case has none.
+	Type string `json:"type,omitempty"`
+	// CreatedBy is the ID of the user who created the case; empty when none is recorded.
+	CreatedBy string `json:"createdBy,omitempty"`
 	State     string `json:"state"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
@@ -42,7 +46,7 @@ type CaseNodeTemplate struct {
 }
 
 // CaseNode is one task of any flow on a case, for the admin view: the task store's own
-// state, not the label a service's own case view gives it (see agency.toNode), since this
+// state, not the label a service's own case view gives it (see cases.Service), since this
 // is a diagnostic view, not the applicant's or officer's own.
 type CaseNode struct {
 	ID                   string           `json:"id"`
@@ -125,13 +129,15 @@ func (s *CaseService) getCaseRow(ctx context.Context, id string) (CaseRow, error
 	var r struct {
 		ID        string
 		Name      sql.NullString
+		Type      sql.NullString
+		CreatedBy sql.NullString
 		State     string
 		CreatedAt time.Time
 		UpdatedAt time.Time
 	}
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, state, created_at, updated_at FROM cases WHERE id = $1`, id,
-	).Scan(&r.ID, &r.Name, &r.State, &r.CreatedAt, &r.UpdatedAt)
+		`SELECT id, name, type, created_by, state, created_at, updated_at FROM cases WHERE id = $1`, id,
+	).Scan(&r.ID, &r.Name, &r.Type, &r.CreatedBy, &r.State, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CaseRow{}, ErrCaseNotFound
 	}
@@ -141,6 +147,8 @@ func (s *CaseService) getCaseRow(ctx context.Context, id string) (CaseRow, error
 	return CaseRow{
 		ID:        r.ID,
 		Name:      r.Name.String,
+		Type:      r.Type.String,
+		CreatedBy: r.CreatedBy.String,
 		State:     r.State,
 		CreatedAt: r.CreatedAt.Format(time.RFC3339),
 		UpdatedAt: r.UpdatedAt.Format(time.RFC3339),

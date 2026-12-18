@@ -184,7 +184,9 @@ func (c OAuth2Config) build(opts buildOptions) (Authenticator, error) {
 	}
 	auth := NewOAuth2(c.TokenURL, c.ClientID, c.ClientSecret, c.Scopes,
 		WithEndpointParams(url.Values(c.EndpointParams)),
-		WithOAuth2Logger(opts.logger))
+		WithOAuth2Logger(opts.logger),
+		WithOAuth2TokenErrorObserver(opts.onTokenError),
+		WithOAuth2TransportWrapper(opts.transportWrapper))
 	auth.SetInsecureSkipTLSVerify(c.InsecureSkipTLSVerify)
 	return auth, nil
 }
@@ -197,6 +199,8 @@ type OAuth2 struct {
 	endpointParams        url.Values
 	insecureSkipTLSVerify bool
 	logger                *slog.Logger
+	onTokenError          func(error)
+	transportWrapper      func(http.RoundTripper) http.RoundTripper
 
 	// Internal client for fetching tokens
 	httpClient *http.Client
@@ -229,6 +233,26 @@ func WithOAuth2Logger(logger *slog.Logger) OAuth2Option {
 	}
 }
 
+// WithOAuth2TokenErrorObserver registers a callback invoked whenever a token
+// refresh fails. A nil function is ignored.
+func WithOAuth2TokenErrorObserver(fn func(error)) OAuth2Option {
+	return func(a *OAuth2) {
+		if fn != nil {
+			a.onTokenError = fn
+		}
+	}
+}
+
+// WithOAuth2TransportWrapper wraps the http.RoundTripper used for token
+// requests. A nil wrapper is ignored.
+func WithOAuth2TransportWrapper(wrap func(http.RoundTripper) http.RoundTripper) OAuth2Option {
+	return func(a *OAuth2) {
+		if wrap != nil {
+			a.transportWrapper = wrap
+		}
+	}
+}
+
 // NewOAuth2 builds an OAuth2 client-credentials authenticator from
 // already-resolved values.
 func NewOAuth2(tokenURL, clientID, clientSecret string, scopes []string, opts ...OAuth2Option) *OAuth2 {
@@ -256,12 +280,25 @@ func (a *OAuth2) SetInsecureSkipTLSVerify(skip bool) {
 		return
 	}
 	if skip {
-		a.httpClient.Transport = &http.Transport{
+		a.httpClient.Transport = a.wrapTransport(&http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		}
+		})
 		return
 	}
-	a.httpClient.Transport = nil
+	a.httpClient.Transport = a.wrapTransport(nil)
+}
+
+func (a *OAuth2) wrapTransport(base http.RoundTripper) http.RoundTripper {
+	if a.transportWrapper == nil {
+		return base
+	}
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if wrapped := a.transportWrapper(base); wrapped != nil {
+		return wrapped
+	}
+	return base
 }
 
 type oauth2TokenResponse struct {
@@ -332,6 +369,9 @@ func (a *OAuth2) getToken(ctx context.Context) (string, error) {
 		a.logger.With(a.tokenServerAttrs()...).WarnContext(ctx, "remote/auth: oauth2 token fetch failed",
 			"error", err,
 		)
+		if a.onTokenError != nil {
+			a.onTokenError(err)
+		}
 		return "", err
 	}
 
@@ -358,11 +398,17 @@ func (a *OAuth2) tokenServerAttrs() []any {
 func (a *OAuth2) refreshToken(ctx context.Context) (string, time.Time, error) {
 	if a.httpClient == nil {
 		a.httpClient = &http.Client{Timeout: 10 * time.Second}
-	}
-	if a.insecureSkipTLSVerify && a.httpClient.Transport == nil {
-		a.httpClient.Transport = &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		if a.insecureSkipTLSVerify {
+			a.httpClient.Transport = a.wrapTransport(&http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			})
+		} else {
+			a.httpClient.Transport = a.wrapTransport(nil)
 		}
+	} else if a.insecureSkipTLSVerify && a.httpClient.Transport == nil {
+		a.httpClient.Transport = a.wrapTransport(&http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		})
 	}
 
 	data := url.Values{}

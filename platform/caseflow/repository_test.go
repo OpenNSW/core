@@ -6,7 +6,9 @@ package caseflow
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
+	"regexp"
 	"testing"
 	"time"
 
@@ -23,17 +25,105 @@ func newMockRepo(t *testing.T) (Repository, sqlmock.Sqlmock) {
 	return NewRepository(db), mock
 }
 
-func TestEnsureCase(t *testing.T) {
-	repo, mock := newMockRepo(t)
-	mock.ExpectExec(`INSERT INTO cases .* ON CONFLICT \(id\) DO NOTHING`).WithArgs("C1").
-		WillReturnResult(sqlmock.NewResult(0, 0))
+func newMockDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db, mock
+}
 
-	if err := repo.EnsureCase(context.Background(), "C1"); err != nil {
+const wantCreateCase = `
+	INSERT INTO cases (id, type, created_by, created_at, updated_at)
+	VALUES ($1, $2, $3, now(), now())
+	ON CONFLICT (id) DO NOTHING
+`
+
+// CreateCase joins the caller's transaction, so the case commits or rolls back with the
+// caller's other writes.
+func TestCreateCaseInTheCallersTransaction(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(wantCreateCase)).WithArgs("C1", "permit", "user-1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateCase(context.Background(), tx, NewCase{ID: "C1", Type: "permit", CreatedBy: "user-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// An empty type or creator is stored as NULL, not as an empty string.
+func TestCreateCaseWithNoTypeOrCreator(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectExec(regexp.QuoteMeta(wantCreateCase)).WithArgs("C1", nil, nil).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := CreateCase(context.Background(), db, NewCase{ID: "C1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An id that is already a case is refused, so the caller's later writes cannot land on
+// that case.
+func TestCreateCaseRefusesAnExistingCase(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectExec(regexp.QuoteMeta(wantCreateCase)).WithArgs("C1", "permit", "user-1").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	err := CreateCase(context.Background(), db, NewCase{ID: "C1", Type: "permit", CreatedBy: "user-1"})
+	if !errors.Is(err, ErrCaseExists) {
+		t.Fatalf("err = %v, want ErrCaseExists", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateCaseRequiresAnID(t *testing.T) {
+	db, mock := newMockDB(t)
+	if err := CreateCase(context.Background(), db, NewCase{Type: "permit"}); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateCasePropagatesFailures(t *testing.T) {
+	boom := errors.New("connection refused")
+
+	t.Run("insert", func(t *testing.T) {
+		db, mock := newMockDB(t)
+		mock.ExpectExec(regexp.QuoteMeta(wantCreateCase)).WillReturnError(boom)
+		err := CreateCase(context.Background(), db, NewCase{ID: "C1"})
+		if !errors.Is(err, boom) || errors.Is(err, ErrCaseExists) {
+			t.Fatalf("err = %v, want the underlying error", err)
+		}
+	})
+	t.Run("row count", func(t *testing.T) {
+		db, mock := newMockDB(t)
+		mock.ExpectExec(regexp.QuoteMeta(wantCreateCase)).WillReturnResult(sqlmock.NewErrorResult(boom))
+		err := CreateCase(context.Background(), db, NewCase{ID: "C1"})
+		if !errors.Is(err, boom) || errors.Is(err, ErrCaseExists) {
+			t.Fatalf("err = %v, want the underlying error", err)
+		}
+	})
 }
 
 func TestRecord(t *testing.T) {
@@ -42,7 +132,7 @@ func TestRecord(t *testing.T) {
 	t.Run("new flow reopens its case", func(t *testing.T) {
 		repo, mock := newMockRepo(t)
 		mock.ExpectBegin()
-		mock.ExpectExec(`INSERT INTO cases`).WithArgs("C1").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec(`INSERT INTO cases \(id, type, created_by, created_at, updated_at\)`).WithArgs("C1", nil, nil).WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectExec(`INSERT INTO case_flows`).
 			WithArgs("C1:export:u1", "C1", "export", 3, StatusStarting, []byte(`{"a":1}`)).
 			WillReturnResult(sqlmock.NewResult(0, 1))

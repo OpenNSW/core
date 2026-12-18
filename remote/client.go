@@ -55,11 +55,12 @@ type Request struct {
 }
 
 type Client struct {
-	httpClient    *http.Client
-	baseURL       string
-	authenticator auth.Authenticator
-	headers       map[string]string
-	logger        *slog.Logger
+	httpClient       *http.Client
+	baseURL          string
+	authenticator    auth.Authenticator
+	headers          map[string]string
+	logger           *slog.Logger
+	transportWrapper TransportWrapper
 }
 
 func NewClient(baseURL string, opts ...Option) *Client {
@@ -76,7 +77,22 @@ func NewClient(baseURL string, opts ...Option) *Client {
 	}
 
 	for _, opt := range opts {
-		opt(c)
+		if opt != nil {
+			opt(c)
+		}
+	}
+
+	// Apply the transport wrapper after all options so per-client transports
+	// configured by options such as WithClientCertificateFiles are wrapped
+	// rather than overwritten.
+	if c.transportWrapper != nil {
+		base := c.httpClient.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		if wrapped := c.transportWrapper(base); wrapped != nil {
+			c.httpClient.Transport = wrapped
+		}
 	}
 
 	return c
