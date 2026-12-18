@@ -351,6 +351,30 @@ func newTestRegistry() *artifact.Set {
 				{"id": "logger", "phase": "POST_RESUME"}
 			]
 		}`),
+		// One extension for each phase and mode: the explicit SYNC and the unset POST_RESUME mode
+		// are the defaults, the other two override them.
+		"subtask_user_input_with_modes.json": []byte(`{
+			"id": "user_input_with_modes",
+			"task_type": "USER_INPUT",
+			"output_namespace": "form",
+			"plugin_properties": {},
+			"draft": {"command": "save_as_draft"},
+			"extensions": [
+				{"id": "validator", "phase": "PRE_RESUME", "mode": "SYNC"},
+				{"id": "pre-async", "phase": "PRE_RESUME", "mode": "ASYNC"},
+				{"id": "post-sync", "phase": "POST_RESUME", "mode": "SYNC"},
+				{"id": "logger", "phase": "POST_RESUME"}
+			]
+		}`),
+		"subtask_user_input_async_validator.json": []byte(`{
+			"id": "user_input_async_validator",
+			"task_type": "USER_INPUT",
+			"output_namespace": "form",
+			"plugin_properties": {},
+			"extensions": [
+				{"id": "validator", "phase": "PRE_RESUME", "mode": "ASYNC"}
+			]
+		}`),
 	}
 	m[artifact.ManifestPath(1)] = []byte(`{"artifacts": [
 			{"id": "test_template", "kind": "task_template", "path": "task_test_template.json"},
@@ -359,7 +383,9 @@ func newTestRegistry() *artifact.Set {
 			{"id": "generic_user_input", "kind": "subtask_template", "path": "subtask_generic_user_input.json"},
 			{"id": "generic_user_input_with_extensions", "kind": "subtask_template", "path": "subtask_generic_user_input_with_extensions.json"},
 			{"id": "generic_external_review", "kind": "subtask_template", "path": "subtask_generic_external_review.json"},
-			{"id": "draft_user_input", "kind": "subtask_template", "path": "subtask_draft_user_input.json"}
+			{"id": "draft_user_input", "kind": "subtask_template", "path": "subtask_draft_user_input.json"},
+			{"id": "user_input_with_modes", "kind": "subtask_template", "path": "subtask_user_input_with_modes.json"},
+			{"id": "user_input_async_validator", "kind": "subtask_template", "path": "subtask_user_input_async_validator.json"}
 		]}`)
 	set, err := artifact.LoadSet(context.Background(), m)
 	if err != nil {
