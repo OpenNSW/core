@@ -13,16 +13,16 @@ import (
 	"github.com/OpenNSW/core/taskflow/store"
 )
 
-// Dispatcher runs the extensions of a notify phase (POST_RESUME) after the orchestrator has
-// committed the change they report. Dispatch must not block the caller on run: the operation that
-// fired the phase has already succeeded and returns as soon as Dispatch does.
+// Dispatcher runs the extensions whose mode is ASYNC (types.ModeAsync), whatever phase they are
+// declared in. Dispatch must not block the caller on run: the operation that fired the phase
+// carries on, and returns, without waiting for them.
 //
-// run executes every extension the phase declares, in order, and logs their errors; it never
-// fails. The context passed to Dispatch carries the caller's values but is never cancelled.
+// run executes the phase's ASYNC extensions, in order, and logs their errors; it never fails. The
+// context passed to Dispatch carries the caller's values but is never cancelled.
 //
 // The default runs each dispatch in its own goroutine, best effort: a process that stops before
 // run finishes loses it. Supply your own with WithDispatcher to bound concurrency, recover panics,
-// or run notify phases synchronously in tests.
+// or run ASYNC extensions synchronously in tests.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, run func(context.Context))
 }
@@ -38,62 +38,96 @@ type goDispatcher struct{}
 
 func (goDispatcher) Dispatch(ctx context.Context, run func(context.Context)) { go run(ctx) }
 
-// phasePolicy is how the orchestrator runs a phase's extensions. The extension author never
-// chooses it: the same extension behaves as a guard in a guard phase and as a notification in a
-// notify phase.
-type phasePolicy int
-
-const (
-	// policyGuard runs the extensions inline, before the change they guard, and returns the first
-	// error so the caller aborts. A declared extension that is not registered is an error.
-	policyGuard phasePolicy = iota + 1
-	// policyNotify hands the extensions to the Dispatcher, after the change they report has been
-	// committed. Errors, and declared extensions that are not registered, are logged.
-	policyNotify
-)
-
-var phasePolicies = map[types.ExecutionPhase]phasePolicy{
-	types.PhasePreResume:  policyGuard,
-	types.PhasePostResume: policyNotify,
+// phaseSpec is what the orchestrator knows about a phase. Two separate questions decide how an
+// extension runs:
+//   - its mode (from the template, or the phase's default) says whether the caller waits for it;
+//   - the phase says whether a failure can still refuse the call, which is only so for a phase
+//     that runs before the change it guards.
+type phaseSpec struct {
+	// defaultMode is the mode of an extension whose config sets none. It keeps templates written
+	// before modes existed behaving as they did.
+	defaultMode types.ExecutionMode
+	// canRefuse is true for a phase that runs before its change is committed: a SYNC extension's
+	// error (or a SYNC extension that is not registered) is returned and the call aborts. In a
+	// phase that runs after, the change cannot be undone, so the error is logged instead.
+	canRefuse bool
 }
 
-// fire runs the extensions among cfgs that are declared in phase, the way phase's policy says. It
+// phaseSpecs lists every phase fire accepts. A new phase is one entry here.
+var phaseSpecs = map[types.ExecutionPhase]phaseSpec{
+	types.PhasePreResume:  {defaultMode: types.ModeSync, canRefuse: true},
+	types.PhasePostResume: {defaultMode: types.ModeAsync, canRefuse: false},
+}
+
+// effectiveMode is cfg's mode, or the phase's default when cfg sets none.
+func (s phaseSpec) effectiveMode(cfg types.ExtensionConfig) types.ExecutionMode {
+	if cfg.Mode != "" {
+		return cfg.Mode
+	}
+	return s.defaultMode
+}
+
+// split returns the extensions among cfgs declared in phase, in their declared order, divided by
+// effective mode. Only an explicit ASYNC goes to the Dispatcher: a mode that is neither SYNC nor
+// ASYNC (template load rejects it, but a template built in code skips load) runs SYNC, so a
+// guard never silently stops guarding.
+func (s phaseSpec) split(phase types.ExecutionPhase, cfgs []types.ExtensionConfig) (syncCfgs, asyncCfgs []types.ExtensionConfig) {
+	for _, cfg := range cfgs {
+		if cfg.Phase != phase {
+			continue
+		}
+		if s.effectiveMode(cfg) == types.ModeAsync {
+			asyncCfgs = append(asyncCfgs, cfg)
+		} else {
+			syncCfgs = append(syncCfgs, cfg)
+		}
+	}
+	return syncCfgs, asyncCfgs
+}
+
+// fire runs the extensions among cfgs that are declared in phase, each by its effective mode. It
 // is a no-op when the TaskManager has no extensions registry or none of cfgs is in phase.
 //
-// Extensions receive deep copies of record and payload, whatever the policy, so they cannot change
-// what the caller persists or sends to the workflow, and a dispatched run shares no maps with the
-// caller. The context they receive carries an extensions.Invocation naming phase.
+// The SYNC extensions run first, inline. Only once they have all passed are the ASYNC ones handed
+// to the Dispatcher, so nothing is announced for a call a SYNC extension refused.
 //
-// Only a guard phase returns an error. An unknown phase is a programming error in the orchestrator
-// and is returned whatever the policy would have been.
+// Each group gets its own deep copies of record and payload, so no extension can change what the
+// caller persists or sends to the workflow, a SYNC extension's changes never reach an ASYNC one,
+// and a dispatched run shares no maps with the caller. The context every extension receives
+// carries an extensions.Invocation naming phase.
+//
+// fire returns an error only when a SYNC extension fails in a phase that can refuse, or for an
+// unknown phase, which is a programming error in the orchestrator.
 func (tm *TaskManager) fire(ctx context.Context, phase types.ExecutionPhase, record store.TaskRecord, payload map[string]any, cfgs []types.ExtensionConfig) error {
-	policy, known := phasePolicies[phase]
+	spec, known := phaseSpecs[phase]
 	if !known {
 		return fmt.Errorf("fire extensions: unknown phase %q", phase)
 	}
 	if tm.extensionsRegistry == nil {
 		return nil
 	}
-	declared := make([]types.ExtensionConfig, 0, len(cfgs))
-	for _, cfg := range cfgs {
-		if cfg.Phase == phase {
-			declared = append(declared, cfg)
-		}
-	}
-	if len(declared) == 0 {
+	syncCfgs, asyncCfgs := spec.split(phase, cfgs)
+	if len(syncCfgs) == 0 && len(asyncCfgs) == 0 {
 		return nil
 	}
 
 	ctx = extensions.WithInvocation(ctx, extensions.Invocation{Phase: phase})
-	record = record.DeepCopy()
-	payload = deepcopy.Map(payload)
 
-	if policy == policyGuard {
-		return tm.runExtensions(ctx, &record, phase, declared, payload, true)
+	if len(syncCfgs) > 0 {
+		syncRecord := record.DeepCopy()
+		if err := tm.runExtensions(ctx, &syncRecord, phase, syncCfgs, deepcopy.Map(payload), spec.canRefuse); err != nil {
+			return err
+		}
 	}
-	tm.dispatcher.Dispatch(context.WithoutCancel(ctx), func(ctx context.Context) {
-		_ = tm.runExtensions(ctx, &record, phase, declared, payload, false)
-	})
+
+	if len(asyncCfgs) > 0 {
+		// Copied from the caller's values, not from the SYNC group's copies.
+		asyncRecord := record.DeepCopy()
+		asyncPayload := deepcopy.Map(payload)
+		tm.dispatcher.Dispatch(context.WithoutCancel(ctx), func(ctx context.Context) {
+			_ = tm.runExtensions(ctx, &asyncRecord, phase, asyncCfgs, asyncPayload, false)
+		})
+	}
 	return nil
 }
 
