@@ -18,7 +18,7 @@ manager, err := authn.NewManager(userProfileSvc, authn.Config{
 })
 ```
 
-`UserProfileService` is optional. When provided, it is called on the first appearance of a user token to create or retrieve a persisted user record (e.g. to assign an internal user ID). Pass `nil` to skip user persistence.
+`UserProfileService` is optional. When provided, it is called on every request a user token authenticates, to create or retrieve a persisted user record (e.g. to assign an internal user ID). Pass `nil` to skip user persistence.
 
 `Config` (and `ClaimSpec`) carry `yaml` struct tags, so it can be embedded in a larger application config struct and populated generically (e.g. via `yaml.Unmarshal`):
 
@@ -171,7 +171,7 @@ type UserProfileService interface {
 }
 ```
 
-Called on first login for user-principal tokens. `principal.Subject` is the JWT `sub` claim — the IdP's user ID, *not* the persisted ID you return. `principal.ExtraClaims` holds whatever claims you declared; index it with `principal.ExtraClaims.String("email")`, etc.
+Called on every request with a user-principal token. `principal.Subject` is the JWT `sub` claim — the IdP's user ID, *not* the persisted ID you return. `principal.ExtraClaims` holds whatever claims you declared; index it with `principal.ExtraClaims.String("email")`, etc.
 
 `principal` is never nil and **must not be mutated**: the middleware has already built the request's `AuthContext` from it and shares the same `ExtraClaims` map.
 

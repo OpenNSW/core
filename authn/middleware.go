@@ -20,7 +20,7 @@ import (
 // - Missing Authorization header: request proceeds without auth context.
 // - Invalid token: request is rejected with 401.
 // - Auth dependencies unavailable: request is rejected with 500.
-// - User principal on first login: resolves (get-or-create) user profile if service is provided.
+// - User principal: resolves (get-or-create) the user profile on every request, if service is provided.
 //
 // This design allows:
 // - Public endpoints (no auth required)

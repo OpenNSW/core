@@ -10,7 +10,7 @@ import (
 )
 
 // UserProfileService resolves an authenticated caller to a persisted user
-// record, and is called on a user's first appearance after the token validates.
+// record, and is called on every request a user's token authenticates.
 // It is optional — pass nil to NewManager to skip user persistence, in which
 // case Principal.UserID stays empty.
 //

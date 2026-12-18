@@ -47,5 +47,5 @@ service, serves files over HTTP, and issues file tokens whose holder is an `auth
 | `cases` | A caller's view of the cases their organizational unit owns, searchable and filtered by state or a host-defined type, and of the tasks on them for the roles their unit holds there |
 | `profile` | HTTP handler for the authenticated caller's own profile and nested company summary |
 | `profile/company` | Company profiles: a company's name, organizational unit handle, roles and data, and the HTTP handler that lists companies |
-| `profile/user` | User profiles: the record a user gets on first sign-in, keyed by their identity provider ID |
+| `profile/user` | User profiles: the record a user gets on first sign-in, keyed by their identity provider ID and kept in step with the email, phone and organizational unit in their token |
 | [`server`](server/README.md) | Shared HTTP server and bootstrap wiring for OpenNSW platform deployments, with extension hooks for host-specific plugins, projectors, caseflow callbacks, and routes |
