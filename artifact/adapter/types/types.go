@@ -38,10 +38,30 @@ const (
 	PhasePostResume ExecutionPhase = "POST_RESUME"
 )
 
+// ExecutionMode is how an extension runs within its phase. It is chosen by whoever writes the
+// template, not by the extension. Empty means the phase's default: SYNC for PRE_RESUME and
+// ASYNC for POST_RESUME.
+type ExecutionMode string
+
+const (
+	// ModeSync runs the extension inline: the call that fired the phase waits for it.
+	ModeSync ExecutionMode = "SYNC"
+	// ModeAsync hands the extension to the orchestrator's Dispatcher: the call does not wait.
+	ModeAsync ExecutionMode = "ASYNC"
+)
+
+// Valid reports whether m is empty (the phase's default) or a known mode. Modes are matched
+// exactly, in upper case, as phases are.
+func (m ExecutionMode) Valid() bool {
+	return m == "" || m == ModeSync || m == ModeAsync
+}
+
 // ExtensionConfig defines configuration for an extension attached to a step.
 type ExtensionConfig struct {
-	ID         string          `json:"id"`
-	Phase      ExecutionPhase  `json:"phase"`
+	ID    string         `json:"id"`
+	Phase ExecutionPhase `json:"phase"`
+	// Mode overrides the phase's default mode; leave it empty to keep the default.
+	Mode       ExecutionMode   `json:"mode,omitempty"`
 	Properties json.RawMessage `json:"properties,omitempty"`
 }
 
