@@ -19,11 +19,12 @@ name    = 1*( letter | digit | "_" | "-" )
 ```
 
 The data must have the shape its declaration says. A field that holds a list of files is declared with `[*]`, and one
-that holds one file without it. Where a path meets another shape, `Replace` fails rather than leave a file
+that holds one file without it. Where a path meets another shape, `Values` and `Replace` fail rather than leave a file
 unprotected.
 
 ```go
 paths, err := filefields.Parse(renderConfig) // the render config's "files" list
+keys, err := filefields.Values(data, paths)  // reads each stored file's value without changing data
 err = filefields.Replace(data, paths, func(key string) (string, error) { // rewrites data in place: pass a copy
     return issueToken(key) // what each stored file's value becomes
 })

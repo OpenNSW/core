@@ -8,6 +8,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/OpenNSW/core/platform/filefields"
@@ -317,4 +318,194 @@ func TestReplaceRebased(t *testing.T) {
 	if !reflect.DeepEqual(seen, []string{"k1"}) {
 		t.Errorf("fn saw %q, want only the step's own field", seen)
 	}
+}
+
+func TestValues(t *testing.T) {
+	const doc = `{
+		"applicantform": {"invoice": "k1", "note": "not a file"},
+		"lab": {"certs": ["k2", "k3"]},
+		"userform": {
+			"docs": [{"file": "k4", "name": "a"}, {"file": "k5"}],
+			"items": [{"lines": [{"cert": "k6"}, {"cert": "k7"}]}, {"lines": []}]
+		},
+		"review": {"batches": [["k8"], ["k9", "k10"]]}
+	}`
+	data := decode(t, doc)
+	paths := parse(t,
+		"applicantform.invoice",
+		"lab.certs[*]",
+		"userform.docs[*].file",
+		"userform.items[*].lines[*].cert",
+		"review.batches[*][*]",
+	)
+	got, err := filefields.Values(data, paths)
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	want := []string{"k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Values = %q, want %q", got, want)
+	}
+	if !reflect.DeepEqual(data, decode(t, doc)) {
+		t.Errorf("Values changed data: %v", data)
+	}
+}
+
+func TestValuesKeepsDuplicates(t *testing.T) {
+	data := decode(t, `{"form": {"primary": "k1", "copies": ["k1", "k2", "k1"]}}`)
+	got, err := filefields.Values(data, parse(t, "form.primary", "form.copies[*]"))
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	want := []string{"k1", "k1", "k2", "k1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Values = %q, want %q", got, want)
+	}
+}
+
+// Where there is no file, a path is skipped: a missing value, null, or an
+// empty string, at the end of the path or on the way to it.
+func TestValuesSkips(t *testing.T) {
+	const doc = `{
+		"empty": {"file": "", "files": ["", null]},
+		"null": {"file": null, "files": null, "object": null}
+	}`
+	data := decode(t, doc)
+	paths := parse(t,
+		"empty.file", "empty.files[*]",
+		"null.file", "null.files[*]", "null.object.file",
+		"missing.file", "empty.missing", "null.missing[*].file",
+	)
+	got, err := filefields.Values(data, paths)
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("Values = %q, want nothing", got)
+	}
+	if !reflect.DeepEqual(data, decode(t, doc)) {
+		t.Errorf("Values changed data: %v", data)
+	}
+}
+
+// Values shares its shape checks with Replace, wrapping ErrShape and returning
+// no partial values on failure.
+func TestValuesRefusesOtherShapes(t *testing.T) {
+	const doc = `{
+		"form": {
+			"invoice": ["k1", "k2"],
+			"single": "k3",
+			"number": 3,
+			"flag": true,
+			"object": {"key": "k4"},
+			"docs": [{"file": "k5"}, "k6"],
+			"text": "k7"
+		},
+		"scalar": "k8"
+	}`
+	tests := []struct {
+		path, want string
+	}{
+		{"form.invoice", "form.invoice holds a list, not one file; declare form.invoice[*]"},
+		{"form.single[*]", "form.single holds a string, not a list; declare it without [*]"},
+		{"form.number", "form.number holds a number, not a file"},
+		{"form.flag", "form.flag holds a boolean, not a file"},
+		{"form.object", "form.object holds an object, not a file"},
+		{"form.object[*]", "form.object holds an object, not a list"},
+		{"form.docs[*].file", "form.docs[*] holds a string, not an object"},
+		{"form.text.file", "form.text holds a string, not an object"},
+		{"scalar.file", "scalar holds a string, not an object"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			got, err := filefields.Values(decode(t, doc), parse(t, tt.path))
+			if !errors.Is(err, filefields.ErrShape) {
+				t.Fatalf("err = %v, want ErrShape", err)
+			}
+			if !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), tt.path) {
+				t.Errorf("err = %q, want it to name %q and say %q", err, tt.path, tt.want)
+			}
+			if got != nil {
+				t.Errorf("Values = %q, want nil on error", got)
+			}
+		})
+	}
+
+	if got, err := filefields.Values("k", parse(t, "form.file")); !errors.Is(err, filefields.ErrShape) || got != nil {
+		t.Errorf("data that is not an object: got %q, err = %v; want nil, ErrShape", got, err)
+	}
+	got, err := filefields.Values(map[string]any{"form": []string{"k"}}, parse(t, "form[*]"))
+	if !errors.Is(err, filefields.ErrShape) || !strings.Contains(err.Error(), "holds a []string") || got != nil {
+		t.Errorf("a Go-typed value: got %q, err = %v; want nil, ErrShape naming []string", got, err)
+	}
+}
+
+func TestValuesNoData(t *testing.T) {
+	got, err := filefields.Values(nil, parse(t, "form.invoice"))
+	if err != nil || len(got) != 0 {
+		t.Errorf("Values(nil) = %q, %v; want nothing", got, err)
+	}
+}
+
+func TestValuesSkipsEmptyPath(t *testing.T) {
+	data := decode(t, `{"form": {"invoice": "k1"}}`)
+	got, err := filefields.Values(data, []filefields.Path{{}})
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("Values = %q, want nothing", got)
+	}
+}
+
+func TestValuesRebased(t *testing.T) {
+	const doc = `{"invoice": "k1", "other": "k2"}`
+	payload := decode(t, doc)
+	var rebased []filefields.Path
+	for _, p := range parse(t, "applicantform.invoice", "userform.other") {
+		if r, ok := p.Rebase("applicantform"); ok {
+			rebased = append(rebased, r)
+		}
+	}
+	got, err := filefields.Values(payload, rebased)
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{"k1"}) {
+		t.Errorf("Values = %q, want only the step's own field", got)
+	}
+	if !reflect.DeepEqual(payload, decode(t, doc)) {
+		t.Errorf("Values changed payload: %v", payload)
+	}
+}
+
+// Values performs only reads on data, so concurrent callers on shared data do
+// not race under -race.
+func TestValuesConcurrentReadOnly(t *testing.T) {
+	data := decode(t, `{
+		"form": {"invoice": "k1", "docs": [{"file": "k2"}, {"file": "k3"}]},
+		"batches": [["k4", "k5"]]
+	}`)
+	paths := parse(t, "form.invoice", "form.docs[*].file", "batches[*][*]")
+	want := []string{"k1", "k2", "k3", "k4", "k5"}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				got, err := filefields.Values(data, paths)
+				if err != nil {
+					t.Errorf("Values: %v", err)
+					return
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("Values = %q, want %q", got, want)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
