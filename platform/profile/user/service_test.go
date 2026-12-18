@@ -22,9 +22,9 @@ type fakeStore struct {
 	// identityUpdates holds each UpdateIdentity call's ID and values, failed calls included.
 	identityUpdates []Record
 
-	// raceIDP, when set, makes InsertIfAbsent add nothing and report a user with this ID as
-	// created by another caller first.
-	raceIDP string
+	// raceRecord, when set, makes InsertIfAbsent add nothing and store raceRecord instead, as
+	// another caller would have first.
+	raceRecord *Record
 
 	getErr, lookupErr, insertErr, identityErr, updateErr, pingErr error
 }
@@ -50,29 +50,25 @@ func (f *fakeStore) Get(_ context.Context, id string) (*Record, error) {
 	return r, nil
 }
 
-// FindByIDPUserID returns a copy of the user's record, as a database read would, or only its
-// ID when the user has no record in records (one raceIDP added).
+// FindByIDPUserID returns a copy of the user's record, as a database read would.
 func (f *fakeStore) FindByIDPUserID(_ context.Context, idpUserID string) (*Record, bool, error) {
 	if f.lookupErr != nil {
 		return nil, false, f.lookupErr
 	}
-	id, ok := f.byIDP[idpUserID]
+	r, ok := f.records[f.byIDP[idpUserID]]
 	if !ok {
 		return nil, false, nil
 	}
-	if r, ok := f.records[id]; ok {
-		found := *r
-		return &found, true, nil
-	}
-	return &Record{ID: id, IDPUserID: idpUserID}, true, nil
+	found := *r
+	return &found, true, nil
 }
 
 func (f *fakeStore) InsertIfAbsent(_ context.Context, record *Record) (bool, error) {
 	if f.insertErr != nil {
 		return false, f.insertErr
 	}
-	if f.raceIDP != "" {
-		f.byIDP[record.IDPUserID] = f.raceIDP
+	if f.raceRecord != nil {
+		f.add(f.raceRecord)
 		return false, nil
 	}
 	if _, ok := f.byIDP[record.IDPUserID]; ok {
@@ -267,16 +263,30 @@ func TestService_GetOrCreateUser_ReturnsTheIDWhenTheIdentityUpdateFails(t *testi
 }
 
 func TestService_GetOrCreateUser_ReturnsTheIDAnotherCallerCreated(t *testing.T) {
-	st := newFakeStore()
-	st.raceIDP = "u-other"
-	svc := newService(st)
-
-	id, err := svc.GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "", "OU-1", "ou-1")
-	if err != nil || id != "u-other" {
-		t.Fatalf("expected u-other, got %q, %v", id, err)
+	tests := []struct {
+		name        string
+		ouHandle    string
+		wantUpdates []Record
+	}{
+		{name: "same identity", ouHandle: "ou-1"},
+		{name: "different identity", ouHandle: "ou-2",
+			wantUpdates: []Record{{ID: "u-other", Email: "a@example.com", PhoneNumber: "+15550100", OUID: "OU-1", OUHandle: "ou-2"}}},
 	}
-	if len(st.identityUpdates) != 0 {
-		t.Errorf("expected no identity update, got %d", len(st.identityUpdates))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newFakeStore()
+			other := existingUser()
+			other.ID = "u-other"
+			st.raceRecord = other
+
+			id, err := newService(st).GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "+15550100", "OU-1", tt.ouHandle)
+			if err != nil || id != "u-other" {
+				t.Fatalf("expected u-other, got %q, %v", id, err)
+			}
+			if !reflect.DeepEqual(st.identityUpdates, tt.wantUpdates) {
+				t.Errorf("identity updates %+v, want %+v", st.identityUpdates, tt.wantUpdates)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ package authn
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	coreauthn "github.com/OpenNSW/core/authn"
@@ -264,6 +265,47 @@ func TestCoreProfileShim_CarriesExtraClaims(t *testing.T) {
 	if len(p.ExtraClaims) != 2 {
 		t.Errorf("expected only the two extras, got %v", p.ExtraClaims)
 	}
+}
+
+// A built-in claim in any shape but a string, such as the array a required claim
+// may be, would reach UserProfileService as "", which it would store over the
+// user's value. The shim refuses the principal instead and names the claim. An
+// absent optional claim is not refused.
+func TestCoreProfileShim_RefusesNonStringBuiltinClaims(t *testing.T) {
+	claims := func() coreauthn.ExtraClaims {
+		return coreauthn.ExtraClaims{
+			"email":        "officer@example.com",
+			"phone_number": "+94771234567",
+			"ouId":         "OU-001",
+			"ouHandle":     "ou-001",
+		}
+	}
+	for _, name := range builtinUserClaimNames {
+		t.Run(name, func(t *testing.T) {
+			c := claims()
+			c[name] = []any{"a", "b"}
+			svc := &captureProfileService{}
+			id, err := coreProfileShim{svc: svc}.GetOrCreateUser(context.Background(),
+				&coreauthn.UserPrincipal{Subject: "idp1", ExtraClaims: c})
+			if err == nil || !strings.Contains(err.Error(), `"`+name+`"`) || id != "" {
+				t.Fatalf("expected an error naming %q and no ID, got %q, %v", name, id, err)
+			}
+			if svc.got != nil {
+				t.Errorf("the service must not be called, got %#v", svc.got)
+			}
+		})
+	}
+
+	t.Run("absent phone number", func(t *testing.T) {
+		c := claims()
+		delete(c, "phone_number")
+		svc := &captureProfileService{}
+		_, err := coreProfileShim{svc: svc}.GetOrCreateUser(context.Background(),
+			&coreauthn.UserPrincipal{Subject: "idp1", ExtraClaims: c})
+		if err != nil || svc.got == nil || svc.got.PhoneNumber != "" || svc.got.OUHandle != "ou-001" {
+			t.Fatalf("expected the service to be called without a phone number, got %#v, %v", svc.got, err)
+		}
+	})
 }
 
 func TestPrincipalFromAuthContext_ClientCarriesExtraClaims(t *testing.T) {

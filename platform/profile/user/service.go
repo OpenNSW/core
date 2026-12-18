@@ -70,9 +70,9 @@ func (s *service) GetUser(ctx context.Context, id string) (*Record, error) {
 // data. When another caller adds the same idpUserID between the lookup and the insert, the
 // insert adds nothing and the other caller's user ID is returned.
 //
-// An existing record follows the identity provider: when the given email, phone, OU ID or
-// OU handle differs from the stored one, the record takes all four given values. A failed
-// update is logged, and the record's ID is still returned.
+// An existing record, the other caller's included, follows the identity provider: when the
+// given email, phone, OU ID or OU handle differs from the stored one, the record takes all
+// four given values. A failed update is logged, and the record's ID is still returned.
 func (s *service) GetOrCreateUser(ctx context.Context, idpUserID, email, phone, ouID, ouHandle string) (string, error) {
 	if idpUserID == "" {
 		return "", ErrInvalidUserID
@@ -108,6 +108,7 @@ func (s *service) GetOrCreateUser(ctx context.Context, idpUserID, email, phone, 
 		}
 		if found {
 			slog.Debug("user record already exists after insert", "idp_user_id", idpUserID, "user_id", duplicate.ID)
+			s.refreshIdentity(ctx, duplicate, email, phone, ouID, ouHandle)
 			return duplicate.ID, nil
 		}
 		return "", fmt.Errorf("user record insert skipped but existing record not found")
