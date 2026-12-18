@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -159,6 +160,42 @@ func TestProxy_RoundTrip(t *testing.T) {
 	}
 	if _, _, err := svc.Download(ctx, meta.Key); err == nil {
 		t.Fatal("Download after Delete: expected error, got nil")
+	}
+}
+
+// Delete calls the owning service's delete endpoint with the key in its path.
+// With no delete path configured it fails without calling the owning service,
+// which may have no delete endpoint at all.
+func TestProxy_Delete(t *testing.T) {
+	for name, tc := range map[string]struct {
+		deletePath string
+		wantErr    error
+		wantSent   []string
+	}{
+		"delete path":    {deletePath: "/api/v1/files/{key}", wantSent: []string{"DELETE /api/v1/files/k.pdf"}},
+		"no delete path": {deletePath: "", wantErr: ErrNoDeletePath},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent []string
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent = append(sent, r.Method+" "+r.URL.Path)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(owner.Close)
+			cfg := defaultProxyConfig()
+			cfg.DeletePath = tc.deletePath
+			svc, err := NewProxyService(newRegistry(t, owner.URL, ownerToken), cfg)
+			if err != nil {
+				t.Fatalf("NewProxyService: %v", err)
+			}
+
+			if err := svc.Delete(context.Background(), "k.pdf"); !errors.Is(err, tc.wantErr) {
+				t.Errorf("Delete: err = %v, want %v", err, tc.wantErr)
+			}
+			if !slices.Equal(sent, tc.wantSent) {
+				t.Errorf("requests sent = %v, want %v", sent, tc.wantSent)
+			}
+		})
 	}
 }
 
@@ -321,6 +358,7 @@ func TestProxyConfigValidate(t *testing.T) {
 		"missing upload types":         func(c *ProxyConfig) { c.AllowedUploadTypes = nil },
 		"download path without key":    func(c *ProxyConfig) { c.DownloadPath = "/api/v1/storage" },
 		"delete path without key":      func(c *ProxyConfig) { c.DeletePath = "/api/v1/storage" },
+		"blank delete path":            func(c *ProxyConfig) { c.DeletePath = " " },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -331,8 +369,17 @@ func TestProxyConfigValidate(t *testing.T) {
 			}
 		})
 	}
-	if err := defaultProxyConfig().Validate(); err != nil {
-		t.Errorf("Validate(defaults) error = %v", err)
+	// The delete path is optional: an owning service may have no delete
+	// endpoint.
+	for name, mutate := range map[string]func(*ProxyConfig){
+		"defaults":       func(*ProxyConfig) {},
+		"no delete path": func(c *ProxyConfig) { c.DeletePath = "" },
+	} {
+		cfg := defaultProxyConfig()
+		mutate(&cfg)
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate(%s) error = %v", name, err)
+		}
 	}
 }
 
