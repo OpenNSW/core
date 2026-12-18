@@ -174,3 +174,177 @@ func TestFire_DispatchedContextIsNotCancelled(t *testing.T) {
 		t.Errorf("dispatched context err = %v, want nil", dispatchedErr)
 	}
 }
+
+// modeExtensions are the recording extensions of the user_input_with_modes template, one for each
+// phase and mode.
+type modeExtensions struct {
+	validator *recordingExtension // PRE_RESUME, SYNC
+	preAsync  *recordingExtension // PRE_RESUME, ASYNC
+	postSync  *recordingExtension // POST_RESUME, SYNC
+	logger    *recordingExtension // POST_RESUME, ASYNC (the default)
+}
+
+// modesFixture is dispatchFixture on user_input_with_modes, with every extension registered, behind
+// a Dispatcher that queues runs instead of running them. What has run when the call returns is
+// what ran SYNC; drain then runs what was handed to the Dispatcher.
+func modesFixture(t *testing.T) (*TaskManager, *safeMockTaskStore, modeExtensions, *[]func()) {
+	t.Helper()
+	tm, db, validator, logger, _ := dispatchFixture(t, "user_input_with_modes")
+	exts := modeExtensions{validator: validator, preAsync: &recordingExtension{}, postSync: &recordingExtension{}, logger: logger}
+	for id, ext := range map[string]*recordingExtension{"pre-async": exts.preAsync, "post-sync": exts.postSync} {
+		if err := tm.extensionsRegistry.Register(id, ext); err != nil {
+			t.Fatalf("register %s: %v", id, err)
+		}
+	}
+	queued := new([]func())
+	tm.dispatcher = DispatcherFunc(func(ctx context.Context, run func(context.Context)) {
+		*queued = append(*queued, func() { run(ctx) })
+	})
+	return tm, db, exts, queued
+}
+
+// drain runs, in order, every run queued by modesFixture's Dispatcher.
+func drain(queued *[]func()) {
+	for _, run := range *queued {
+		run()
+	}
+	*queued = nil
+}
+
+// wantRuns fails t unless each extension has run the given number of times.
+func wantRuns(t *testing.T, when string, want map[string]int, got map[string]*recordingExtension) {
+	t.Helper()
+	for name, n := range want {
+		if runs := len(got[name].runs); runs != n {
+			t.Errorf("%s: %s ran %d times, want %d", when, name, runs, n)
+		}
+	}
+}
+
+func (e modeExtensions) byName() map[string]*recordingExtension {
+	return map[string]*recordingExtension{"validator": e.validator, "pre-async": e.preAsync, "post-sync": e.postSync, "logger": e.logger}
+}
+
+// The template's mode, not the phase, decides what the call waits for: the SYNC extensions of both
+// phases have run when CompleteTaskStep returns, and the ASYNC ones of both have only been queued.
+func TestCompleteTaskStep_ModeDecidesWhatIsAwaited(t *testing.T) {
+	tm, _, exts, queued := modesFixture(t)
+
+	if err := tm.CompleteTaskStep(context.Background(), wakeTaskID, stepA, map[string]any{"age": 20.0}); err != nil {
+		t.Fatalf("CompleteTaskStep: %v", err)
+	}
+	wantRuns(t, "on return", map[string]int{"validator": 1, "post-sync": 1, "pre-async": 0, "logger": 0}, exts.byName())
+	if len(*queued) != 2 {
+		t.Fatalf("queued dispatches = %d, want 2 (one per phase)", len(*queued))
+	}
+
+	drain(queued)
+	wantRuns(t, "after the Dispatcher ran", map[string]int{"pre-async": 1, "logger": 1}, exts.byName())
+
+	// An overridden mode does not change the phase an extension is told it runs in.
+	if got := exts.preAsync.runs[0].inv.Phase; got != types.PhasePreResume {
+		t.Errorf("pre-async phase = %s, want %s", got, types.PhasePreResume)
+	}
+	if got := exts.postSync.runs[0].inv.Phase; got != types.PhasePostResume {
+		t.Errorf("post-sync phase = %s, want %s", got, types.PhasePostResume)
+	}
+}
+
+// Only a SYNC extension in a phase that runs before the commit can refuse the call. A PRE_RESUME
+// ASYNC one and a POST_RESUME SYNC one that fail, or are not registered, only log.
+func TestCompleteTaskStep_OverriddenModesCannotRefuse(t *testing.T) {
+	t.Run("failing", func(t *testing.T) {
+		tm, db, exts, queued := modesFixture(t)
+		exts.preAsync.err = errors.New("pre-async failed")
+		exts.postSync.err = errors.New("post-sync failed")
+
+		if err := tm.CompleteTaskStep(context.Background(), wakeTaskID, stepA, map[string]any{"age": 20.0}); err != nil {
+			t.Fatalf("CompleteTaskStep = %v, want nil", err)
+		}
+		drain(queued)
+		wantRuns(t, "after the Dispatcher ran", map[string]int{"pre-async": 1, "post-sync": 1, "logger": 1}, exts.byName())
+		if state := wakeRow(t, db).State; state != store.StateAdvancing {
+			t.Errorf("row state = %s, want %s", state, store.StateAdvancing)
+		}
+	})
+
+	t.Run("not registered", func(t *testing.T) {
+		// dispatchFixture registers only validator and logger, and dispatches inline.
+		tm, _, validator, logger, _ := dispatchFixture(t, "user_input_with_modes")
+
+		if err := tm.CompleteTaskStep(context.Background(), wakeTaskID, stepA, map[string]any{"age": 20.0}); err != nil {
+			t.Fatalf("CompleteTaskStep = %v, want nil", err)
+		}
+		if len(validator.runs) != 1 || len(logger.runs) != 1 {
+			t.Errorf("validator runs = %d, logger runs = %d; want 1 each", len(validator.runs), len(logger.runs))
+		}
+	})
+}
+
+// SYNC runs before ASYNC: a refused call announces nothing, in its own phase or the next.
+func TestCompleteTaskStep_RefusingSyncDispatchesNothing(t *testing.T) {
+	tm, db, exts, queued := modesFixture(t)
+	exts.validator.err = errors.New("refused")
+	before := wakeRow(t, db)
+
+	if err := tm.CompleteTaskStep(context.Background(), wakeTaskID, stepA, map[string]any{"age": 20.0}); err == nil {
+		t.Fatal("CompleteTaskStep succeeded, want the validator's refusal")
+	}
+	if len(*queued) != 0 {
+		t.Errorf("queued dispatches = %d, want 0", len(*queued))
+	}
+	wantRuns(t, "after a refusal", map[string]int{"pre-async": 0, "post-sync": 0, "logger": 0}, exts.byName())
+	if !reflect.DeepEqual(wakeRow(t, db), before) {
+		t.Error("a refused step changed the row")
+	}
+}
+
+// Each group gets its own copies: what a SYNC extension does to its record never reaches the ASYNC
+// ones of the same phase. recordingExtension marks the record it is given as "mutated".
+func TestFire_GroupsGetSeparateCopies(t *testing.T) {
+	tm, _, exts, queued := modesFixture(t)
+
+	if err := tm.CompleteTaskStep(context.Background(), wakeTaskID, stepA, map[string]any{"age": 20.0}); err != nil {
+		t.Fatalf("CompleteTaskStep: %v", err)
+	}
+	drain(queued)
+
+	for name, ext := range map[string]*recordingExtension{"pre-async": exts.preAsync, "logger": exts.logger} {
+		if len(ext.runs) != 1 {
+			t.Fatalf("%s runs = %d, want 1", name, len(ext.runs))
+		}
+		if _, mutated := ext.runs[0].record.Data["mutated"]; mutated {
+			t.Errorf("%s saw the SYNC extension's mutation of its record", name)
+		}
+	}
+}
+
+// A draft save runs PRE_RESUME, so it dispatches a PRE_RESUME ASYNC extension too, and never runs
+// POST_RESUME ones of either mode.
+func TestSaveDraft_DispatchesAsyncPreResume(t *testing.T) {
+	tm, _, exts, queued := modesFixture(t)
+
+	if err := tm.SaveDraft(context.Background(), wakeTaskID, stepA, map[string]any{"x": 1}); err != nil {
+		t.Fatalf("SaveDraft: %v", err)
+	}
+	if len(*queued) != 1 {
+		t.Fatalf("queued dispatches = %d, want 1", len(*queued))
+	}
+	drain(queued)
+	wantRuns(t, "after a draft save", map[string]int{"validator": 1, "pre-async": 1, "post-sync": 0, "logger": 0}, exts.byName())
+}
+
+// A mode that is neither SYNC nor ASYNC (template load rejects it, but a template built in code skips
+// load) runs SYNC even where the default is ASYNC, and counts as SYNC for required extensions: the
+// run and the check agree, and an unknown mode never stops a guard from guarding.
+func TestPhaseSpec_UnknownModeRunsSync(t *testing.T) {
+	cfgs := []types.ExtensionConfig{{ID: "x", Phase: types.PhasePostResume, Mode: "BACKGROUND"}}
+
+	syncCfgs, asyncCfgs := phaseSpecs[types.PhasePostResume].split(types.PhasePostResume, cfgs)
+	if len(syncCfgs) != 1 || len(asyncCfgs) != 0 {
+		t.Errorf("split = %d SYNC, %d ASYNC; want 1, 0", len(syncCfgs), len(asyncCfgs))
+	}
+	if !declaresSync(cfgs, "x", types.PhasePostResume) {
+		t.Error("declaresSync = false, want true: it must agree with split")
+	}
+}
