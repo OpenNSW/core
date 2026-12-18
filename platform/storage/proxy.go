@@ -25,6 +25,11 @@ const proxyFetchTimeout = 60 * time.Second
 // an error message.
 const maxProxyErrorBody = 4 << 10
 
+// ErrNoDeletePath is returned by ProxyService.Delete when its ProxyConfig has
+// no DeletePath, without calling the owning service. Callers can use
+// errors.Is(err, storage.ErrNoDeletePath) to detect it.
+var ErrNoDeletePath = errors.New("storage proxy: no delete path is configured")
+
 // ServiceCaller calls a service in the outbound services registry;
 // *remote.Manager satisfies it.
 type ServiceCaller interface {
@@ -214,8 +219,12 @@ func (s *ProxyService) Download(ctx context.Context, key string) (io.ReadCloser,
 	return resp.Body, contentType, nil
 }
 
-// Delete removes the file from the owning service.
+// Delete removes the file from the owning service. With no DeletePath
+// configured it sends no request and returns ErrNoDeletePath.
 func (s *ProxyService) Delete(ctx context.Context, key string) error {
+	if s.cfg.DeletePath == "" {
+		return ErrNoDeletePath
+	}
 	var resp struct {
 		Error string `json:"error"`
 	}

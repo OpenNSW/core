@@ -208,7 +208,10 @@ type ProxyConfig struct {
 	// DownloadPath is its download endpoint (GET), which returns a
 	// download URL. Must contain {key}.
 	DownloadPath string `yaml:"downloadPath"`
-	// DeletePath is its delete endpoint (DELETE). Must contain {key}.
+	// DeletePath is its delete endpoint (DELETE). Optional: when it is empty,
+	// as for an owning service with no delete endpoint, ProxyService.Delete
+	// sends no request and returns ErrNoDeletePath. When set, it must contain
+	// {key}.
 	DeletePath string `yaml:"deletePath"`
 	// AllowedUploadTypes are the MIME types this deployment's users may upload;
 	// any other is refused with 415 before the file is sent on. Each is compared
@@ -228,7 +231,6 @@ func (c ProxyConfig) Validate() error {
 		"storage.proxy.uploadPath":         c.UploadPath,
 		"storage.proxy.internalUploadPath": c.InternalUploadPath,
 		"storage.proxy.downloadPath":       c.DownloadPath,
-		"storage.proxy.deletePath":         c.DeletePath,
 	} {
 		if strings.TrimSpace(path) == "" {
 			return fmt.Errorf("%s is required when storage.type is %s", name, TypeProxy)
@@ -237,8 +239,8 @@ func (c ProxyConfig) Validate() error {
 	if !strings.Contains(c.DownloadPath, KeyPlaceholder) {
 		return fmt.Errorf("storage.proxy.downloadPath must contain %s", KeyPlaceholder)
 	}
-	if !strings.Contains(c.DeletePath, KeyPlaceholder) {
-		return fmt.Errorf("storage.proxy.deletePath must contain %s", KeyPlaceholder)
+	if c.DeletePath != "" && !strings.Contains(c.DeletePath, KeyPlaceholder) {
+		return fmt.Errorf("storage.proxy.deletePath must contain %s, or be left unset", KeyPlaceholder)
 	}
 	if len(c.AllowedUploadTypes) == 0 {
 		return fmt.Errorf("storage.proxy.allowedUploadTypes must list at least one MIME type")
