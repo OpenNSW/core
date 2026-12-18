@@ -19,8 +19,9 @@ type Service interface {
 	// Returns ErrUserNotFound if no record exists, or an error on failure.
 	GetUser(ctx context.Context, id string) (*Record, error)
 
-	// GetOrCreateUser creates or retrieves a user record by idpUserID.
-	// Returns the user ID of the created or existing record, or an error on failure.
+	// GetOrCreateUser returns the ID of the user record for idpUserID, creating the record
+	// when there is none. An existing record takes the given email, phone, OU ID and OU
+	// handle when any of them differs from its own.
 	// If err is non-nil, the returned user ID will be empty.
 	GetOrCreateUser(ctx context.Context, idpUserID, email, phone, ouID, ouHandle string) (string, error)
 
@@ -68,17 +69,22 @@ func (s *service) GetUser(ctx context.Context, id string) (*Record, error) {
 // the user's ID either way. A new record gets a random UUID and an empty JSON object as its
 // data. When another caller adds the same idpUserID between the lookup and the insert, the
 // insert adds nothing and the other caller's user ID is returned.
+//
+// An existing record, the other caller's included, follows the identity provider: when the
+// given email, phone, OU ID or OU handle differs from the stored one, the record takes all
+// four given values. A failed update is logged, and the record's ID is still returned.
 func (s *service) GetOrCreateUser(ctx context.Context, idpUserID, email, phone, ouID, ouHandle string) (string, error) {
 	if idpUserID == "" {
 		return "", ErrInvalidUserID
 	}
 
-	existingID, found, err := s.userIDByIDP(ctx, idpUserID)
+	existing, found, err := s.userByIDP(ctx, idpUserID)
 	if err != nil {
 		return "", err
 	}
 	if found {
-		return existingID, nil
+		s.refreshIdentity(ctx, existing, email, phone, ouID, ouHandle)
+		return existing.ID, nil
 	}
 
 	record := &Record{
@@ -96,13 +102,14 @@ func (s *service) GetOrCreateUser(ctx context.Context, idpUserID, email, phone, 
 		return "", err
 	}
 	if !inserted {
-		duplicateID, found, lookupErr := s.userIDByIDP(ctx, idpUserID)
+		duplicate, found, lookupErr := s.userByIDP(ctx, idpUserID)
 		if lookupErr != nil {
 			return "", lookupErr
 		}
 		if found {
-			slog.Debug("user record already exists after insert", "idp_user_id", idpUserID, "user_id", duplicateID)
-			return duplicateID, nil
+			slog.Debug("user record already exists after insert", "idp_user_id", idpUserID, "user_id", duplicate.ID)
+			s.refreshIdentity(ctx, duplicate, email, phone, ouID, ouHandle)
+			return duplicate.ID, nil
 		}
 		return "", fmt.Errorf("user record insert skipped but existing record not found")
 	}
@@ -128,17 +135,52 @@ func (s *service) UpdateUserData(ctx context.Context, userID string, data []byte
 	return nil
 }
 
-// userIDByIDP returns the ID of the user with idpUserID, and false when there is none.
-func (s *service) userIDByIDP(ctx context.Context, idpUserID string) (string, bool, error) {
-	id, found, err := s.store.FindIDByIDPUserID(ctx, idpUserID)
+// userByIDP returns the ID and identity of the user with idpUserID, and false when there is
+// none.
+func (s *service) userByIDP(ctx context.Context, idpUserID string) (*Record, bool, error) {
+	record, found, err := s.store.FindByIDPUserID(ctx, idpUserID)
 	if err != nil {
 		slog.Error("failed to fetch user record", "idp_user_id", idpUserID, "error", err)
-		return "", false, err
+		return nil, false, err
 	}
 	if !found {
 		slog.Debug("user record not found", "idp_user_id", idpUserID)
 	}
-	return id, found, nil
+	return record, found, nil
+}
+
+// refreshIdentity gives stored, an existing user's record, the given email, phone, OU ID and
+// OU handle when any of them differs from its own. It logs the names of the fields that
+// differ and the OU handles, never an email or phone value. A failed update is logged and
+// changes nothing.
+func (s *service) refreshIdentity(ctx context.Context, stored *Record, email, phone, ouID, ouHandle string) {
+	changed := changedIdentityFields(stored, email, phone, ouID, ouHandle)
+	if len(changed) == 0 {
+		return
+	}
+	if err := s.store.UpdateIdentity(ctx, stored.ID, email, phone, ouID, ouHandle); err != nil {
+		slog.Error("failed to update user identity", "id", stored.ID, "fields", changed, "error", err)
+		return
+	}
+	slog.Info("user identity updated", "id", stored.ID, "fields", changed,
+		"old_ou_handle", stored.OUHandle, "new_ou_handle", ouHandle)
+}
+
+// changedIdentityFields names the columns of stored's identity whose value differs from the
+// given one.
+func changedIdentityFields(stored *Record, email, phone, ouID, ouHandle string) []string {
+	var changed []string
+	for _, field := range []struct{ column, stored, given string }{
+		{"email", stored.Email, email},
+		{"phone_number", stored.PhoneNumber, phone},
+		{"ou_id", stored.OUID, ouID},
+		{"ou_handle", stored.OUHandle, ouHandle},
+	} {
+		if field.stored != field.given {
+			changed = append(changed, field.column)
+		}
+	}
+	return changed
 }
 
 // Health checks if the service can access the store.

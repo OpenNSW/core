@@ -19,16 +19,24 @@ type fakeStore struct {
 	records  map[string]*Record
 	byIDP    map[string]string
 	inserted []*Record
+	// identityUpdates holds each UpdateIdentity call's ID and values, failed calls included.
+	identityUpdates []Record
 
-	// raceIDP, when set, makes InsertIfAbsent add nothing and report a user with this ID as
-	// created by another caller first.
-	raceIDP string
+	// raceRecord, when set, makes InsertIfAbsent add nothing and store raceRecord instead, as
+	// another caller would have first.
+	raceRecord *Record
 
-	getErr, lookupErr, insertErr, updateErr, pingErr error
+	getErr, lookupErr, insertErr, identityErr, updateErr, pingErr error
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{records: map[string]*Record{}, byIDP: map[string]string{}}
+}
+
+// add stores record as an existing user's.
+func (f *fakeStore) add(record *Record) {
+	f.records[record.ID] = record
+	f.byIDP[record.IDPUserID] = record.ID
 }
 
 func (f *fakeStore) Get(_ context.Context, id string) (*Record, error) {
@@ -42,20 +50,25 @@ func (f *fakeStore) Get(_ context.Context, id string) (*Record, error) {
 	return r, nil
 }
 
-func (f *fakeStore) FindIDByIDPUserID(_ context.Context, idpUserID string) (string, bool, error) {
+// FindByIDPUserID returns a copy of the user's record, as a database read would.
+func (f *fakeStore) FindByIDPUserID(_ context.Context, idpUserID string) (*Record, bool, error) {
 	if f.lookupErr != nil {
-		return "", false, f.lookupErr
+		return nil, false, f.lookupErr
 	}
-	id, ok := f.byIDP[idpUserID]
-	return id, ok, nil
+	r, ok := f.records[f.byIDP[idpUserID]]
+	if !ok {
+		return nil, false, nil
+	}
+	found := *r
+	return &found, true, nil
 }
 
 func (f *fakeStore) InsertIfAbsent(_ context.Context, record *Record) (bool, error) {
 	if f.insertErr != nil {
 		return false, f.insertErr
 	}
-	if f.raceIDP != "" {
-		f.byIDP[record.IDPUserID] = f.raceIDP
+	if f.raceRecord != nil {
+		f.add(f.raceRecord)
 		return false, nil
 	}
 	if _, ok := f.byIDP[record.IDPUserID]; ok {
@@ -65,6 +78,19 @@ func (f *fakeStore) InsertIfAbsent(_ context.Context, record *Record) (bool, err
 	f.records[record.ID] = record
 	f.byIDP[record.IDPUserID] = record.ID
 	return true, nil
+}
+
+func (f *fakeStore) UpdateIdentity(_ context.Context, id, email, phone, ouID, ouHandle string) error {
+	f.identityUpdates = append(f.identityUpdates, Record{ID: id, Email: email, PhoneNumber: phone, OUID: ouID, OUHandle: ouHandle})
+	if f.identityErr != nil {
+		return f.identityErr
+	}
+	r, ok := f.records[id]
+	if !ok {
+		return ErrUserNotFound
+	}
+	r.Email, r.PhoneNumber, r.OUID, r.OUHandle = email, phone, ouID, ouHandle
+	return nil
 }
 
 func (f *fakeStore) UpdateData(_ context.Context, id string, data []byte) error {
@@ -154,28 +180,113 @@ func TestService_GetOrCreateUser_CreatesWithUUIDAndEmptyData(t *testing.T) {
 	}
 }
 
-func TestService_GetOrCreateUser_ReturnsExistingWithoutInsert(t *testing.T) {
-	st := newFakeStore()
-	st.byIDP["idp-1"] = "u-1"
-	svc := newService(st)
+// existingUser is the record of a user who has signed in before.
+func existingUser() *Record {
+	return &Record{ID: "u-1", IDPUserID: "idp-1", Email: "a@example.com", PhoneNumber: "+15550100",
+		OUID: "OU-1", OUHandle: "ou-1", Data: []byte(`{}`)}
+}
 
-	id, err := svc.GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "", "OU-1", "ou-1")
-	if err != nil || id != "u-1" {
-		t.Fatalf("expected u-1, got %q, %v", id, err)
+func TestService_GetOrCreateUser_ReturnsExistingWithoutWrites(t *testing.T) {
+	tests := []struct {
+		name  string
+		phone string
+	}{
+		{name: "with a phone number", phone: "+15550100"},
+		// The store reads a NULL phone_number as "".
+		{name: "without a phone number", phone: ""},
 	}
-	if len(st.inserted) != 0 {
-		t.Errorf("expected no insert, got %d", len(st.inserted))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newFakeStore()
+			stored := existingUser()
+			stored.PhoneNumber = tt.phone
+			st.add(stored)
+
+			id, err := newService(st).GetOrCreateUser(context.Background(), "idp-1", "a@example.com", tt.phone, "OU-1", "ou-1")
+			if err != nil || id != "u-1" {
+				t.Fatalf("expected u-1, got %q, %v", id, err)
+			}
+			if len(st.inserted) != 0 || len(st.identityUpdates) != 0 {
+				t.Errorf("expected no writes, got %d inserts and %d identity updates", len(st.inserted), len(st.identityUpdates))
+			}
+		})
+	}
+}
+
+func TestService_GetOrCreateUser_UpdatesAChangedIdentity(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*Record)
+	}{
+		{name: "email", change: func(r *Record) { r.Email = "b@example.com" }},
+		{name: "phone number", change: func(r *Record) { r.PhoneNumber = "+15550199" }},
+		{name: "phone number removed", change: func(r *Record) { r.PhoneNumber = "" }},
+		{name: "OU ID", change: func(r *Record) { r.OUID = "OU-2" }},
+		{name: "OU handle", change: func(r *Record) { r.OUHandle = "ou-2" }},
+		{name: "OU ID and handle", change: func(r *Record) { r.OUID, r.OUHandle = "OU-2", "ou-2" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.add(existingUser())
+			token := existingUser()
+			tt.change(token)
+
+			id, err := newService(st).GetOrCreateUser(context.Background(), "idp-1",
+				token.Email, token.PhoneNumber, token.OUID, token.OUHandle)
+			if err != nil || id != "u-1" {
+				t.Fatalf("expected u-1, got %q, %v", id, err)
+			}
+			want := []Record{{ID: "u-1", Email: token.Email, PhoneNumber: token.PhoneNumber, OUID: token.OUID, OUHandle: token.OUHandle}}
+			if !reflect.DeepEqual(st.identityUpdates, want) {
+				t.Errorf("identity updates %+v, want %+v", st.identityUpdates, want)
+			}
+			if len(st.inserted) != 0 {
+				t.Errorf("expected no insert, got %d", len(st.inserted))
+			}
+		})
+	}
+}
+
+func TestService_GetOrCreateUser_ReturnsTheIDWhenTheIdentityUpdateFails(t *testing.T) {
+	st := newFakeStore()
+	st.add(existingUser())
+	st.identityErr = errStore
+
+	id, err := newService(st).GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "+15550100", "OU-2", "ou-2")
+	if err != nil || id != "u-1" {
+		t.Fatalf("expected u-1 and no error, got %q, %v", id, err)
+	}
+	if len(st.identityUpdates) != 1 {
+		t.Errorf("expected one identity update, got %d", len(st.identityUpdates))
 	}
 }
 
 func TestService_GetOrCreateUser_ReturnsTheIDAnotherCallerCreated(t *testing.T) {
-	st := newFakeStore()
-	st.raceIDP = "u-other"
-	svc := newService(st)
+	tests := []struct {
+		name        string
+		ouHandle    string
+		wantUpdates []Record
+	}{
+		{name: "same identity", ouHandle: "ou-1"},
+		{name: "different identity", ouHandle: "ou-2",
+			wantUpdates: []Record{{ID: "u-other", Email: "a@example.com", PhoneNumber: "+15550100", OUID: "OU-1", OUHandle: "ou-2"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := newFakeStore()
+			other := existingUser()
+			other.ID = "u-other"
+			st.raceRecord = other
 
-	id, err := svc.GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "", "OU-1", "ou-1")
-	if err != nil || id != "u-other" {
-		t.Fatalf("expected u-other, got %q, %v", id, err)
+			id, err := newService(st).GetOrCreateUser(context.Background(), "idp-1", "a@example.com", "+15550100", "OU-1", tt.ouHandle)
+			if err != nil || id != "u-other" {
+				t.Fatalf("expected u-other, got %q, %v", id, err)
+			}
+			if !reflect.DeepEqual(st.identityUpdates, tt.wantUpdates) {
+				t.Errorf("identity updates %+v, want %+v", st.identityUpdates, tt.wantUpdates)
+			}
+		})
 	}
 }
 
@@ -211,12 +322,12 @@ type secondLookupFails struct {
 	lookups int
 }
 
-func (s *secondLookupFails) FindIDByIDPUserID(context.Context, string) (string, bool, error) {
+func (s *secondLookupFails) FindByIDPUserID(context.Context, string) (*Record, bool, error) {
 	s.lookups++
 	if s.lookups > 1 {
-		return "", false, errStore
+		return nil, false, errStore
 	}
-	return "", false, nil
+	return nil, false, nil
 }
 
 func TestService_GetOrCreateUser_InsertSkippedAndLookupFails(t *testing.T) {

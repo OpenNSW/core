@@ -6,6 +6,7 @@ package user
 import (
 	"context"
 	"errors"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -32,12 +33,14 @@ func exactly(statement string) string {
 }
 
 var (
-	selectUser  = exactly(`SELECT id, idp_user_id, email, phone_number, ou_id, ou_handle, data, created_at, updated_at FROM user_records WHERE id = $1`)
-	selectIDP   = exactly(`SELECT id FROM user_records WHERE idp_user_id = $1`)
-	insertUser  = exactly(`INSERT INTO user_records (id, idp_user_id, email, phone_number, ou_id, ou_handle, data, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now()) ON CONFLICT (idp_user_id) DO NOTHING`)
-	updateData  = exactly(`UPDATE user_records SET data = $1, updated_at = now() WHERE id = $2`)
-	userColumns = []string{"id", "idp_user_id", "email", "phone_number", "ou_id", "ou_handle", "data", "created_at", "updated_at"}
-	errDB       = errors.New("connection reset")
+	selectUser      = exactly(`SELECT id, idp_user_id, email, phone_number, ou_id, ou_handle, data, created_at, updated_at FROM user_records WHERE id = $1`)
+	selectIDP       = exactly(`SELECT id, email, phone_number, ou_id, ou_handle FROM user_records WHERE idp_user_id = $1`)
+	insertUser      = exactly(`INSERT INTO user_records (id, idp_user_id, email, phone_number, ou_id, ou_handle, data, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now()) ON CONFLICT (idp_user_id) DO NOTHING`)
+	updateIdentity  = exactly(`UPDATE user_records SET email = $1, phone_number = $2, ou_id = $3, ou_handle = $4, updated_at = now() WHERE id = $5`)
+	updateData      = exactly(`UPDATE user_records SET data = $1, updated_at = now() WHERE id = $2`)
+	userColumns     = []string{"id", "idp_user_id", "email", "phone_number", "ou_id", "ou_handle", "data", "created_at", "updated_at"}
+	identityColumns = []string{"id", "email", "phone_number", "ou_id", "ou_handle"}
+	errDB           = errors.New("connection reset")
 )
 
 func expectMet(t *testing.T, mock sqlmock.Sqlmock) {
@@ -118,39 +121,71 @@ func TestPostgresStore_Get_Errors(t *testing.T) {
 	}
 }
 
-// --- FindIDByIDPUserID ---
+// --- FindByIDPUserID ---
 
-func TestPostgresStore_FindIDByIDPUserID(t *testing.T) {
+func TestPostgresStore_FindByIDPUserID(t *testing.T) {
+	tests := []struct {
+		name      string
+		phone     any
+		wantPhone string
+	}{
+		{name: "phone number", phone: "+61400111222", wantPhone: "+61400111222"},
+		{name: "NULL phone number", phone: nil, wantPhone: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, mock := setupPostgresStore(t)
+			mock.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnRows(sqlmock.NewRows(identityColumns).
+				AddRow("user-123", "user@example.com", tt.phone, "OU-001", "ou-001"))
+
+			record, found, err := st.FindByIDPUserID(context.Background(), "idp-123")
+			if err != nil || !found {
+				t.Fatalf("expected a record, got %v, %v", found, err)
+			}
+			want := Record{ID: "user-123", IDPUserID: "idp-123", Email: "user@example.com", PhoneNumber: tt.wantPhone,
+				OUID: "OU-001", OUHandle: "ou-001"}
+			if !reflect.DeepEqual(*record, want) {
+				t.Fatalf("got %#v, want %#v", *record, want)
+			}
+			expectMet(t, mock)
+		})
+	}
+}
+
+func TestPostgresStore_FindByIDPUserID_NotFound(t *testing.T) {
 	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("user-123"))
+	mock.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnRows(sqlmock.NewRows(identityColumns))
 
-	id, found, err := st.FindIDByIDPUserID(context.Background(), "idp-123")
-	if err != nil || !found || id != "user-123" {
-		t.Fatalf("expected user-123, true, nil; got %q, %v, %v", id, found, err)
+	record, found, err := st.FindByIDPUserID(context.Background(), "idp-123")
+	if err != nil || found || record != nil {
+		t.Fatalf("expected nil, false, nil; got %#v, %v, %v", record, found, err)
 	}
 	expectMet(t, mock)
 }
 
-func TestPostgresStore_FindIDByIDPUserID_NotFound(t *testing.T) {
-	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnRows(sqlmock.NewRows([]string{"id"}))
-
-	id, found, err := st.FindIDByIDPUserID(context.Background(), "idp-123")
-	if err != nil || found || id != "" {
-		t.Fatalf(`expected "", false, nil; got %q, %v, %v`, id, found, err)
+func TestPostgresStore_FindByIDPUserID_Errors(t *testing.T) {
+	tests := []struct {
+		name   string
+		expect func(sqlmock.Sqlmock)
+	}{
+		{name: "query", expect: func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnError(errDB)
+		}},
+		{name: "scan", expect: func(m sqlmock.Sqlmock) {
+			m.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("user-123"))
+		}},
 	}
-	expectMet(t, mock)
-}
-
-func TestPostgresStore_FindIDByIDPUserID_DBError(t *testing.T) {
-	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(selectIDP).WithArgs("idp-123").WillReturnError(errDB)
-
-	id, found, err := st.FindIDByIDPUserID(context.Background(), "idp-123")
-	if !errors.Is(err, errDB) || found || id != "" {
-		t.Fatalf(`expected "", false and the database error; got %q, %v, %v`, id, found, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, mock := setupPostgresStore(t)
+			tt.expect(mock)
+			record, found, err := st.FindByIDPUserID(context.Background(), "idp-123")
+			if err == nil || found || record != nil || !strings.Contains(err.Error(), "database query failed") {
+				t.Fatalf("expected a wrapped database error, got %#v, %v, %v", record, found, err)
+			}
+			expectMet(t, mock)
+		})
 	}
-	expectMet(t, mock)
 }
 
 // --- InsertIfAbsent ---
@@ -204,6 +239,54 @@ func TestPostgresStore_InsertIfAbsent_Errors(t *testing.T) {
 			inserted, err := st.InsertIfAbsent(context.Background(), newRecord())
 			if !errors.Is(err, errDB) || inserted || !strings.Contains(err.Error(), "database insert failed") {
 				t.Fatalf("expected false and a wrapped database error, got %v, %v", inserted, err)
+			}
+			expectMet(t, mock)
+		})
+	}
+}
+
+// --- UpdateIdentity ---
+
+func TestPostgresStore_UpdateIdentity(t *testing.T) {
+	st, mock := setupPostgresStore(t)
+	mock.ExpectExec(updateIdentity).WithArgs("user@example.com", "+61400111222", "OU-002", "ou-002", "user-123").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	err := st.UpdateIdentity(context.Background(), "user-123", "user@example.com", "+61400111222", "OU-002", "ou-002")
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	expectMet(t, mock)
+}
+
+func TestPostgresStore_UpdateIdentity_NotFound(t *testing.T) {
+	st, mock := setupPostgresStore(t)
+	mock.ExpectExec(updateIdentity).WithArgs("user@example.com", "", "OU-002", "ou-002", "missing").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	err := st.UpdateIdentity(context.Background(), "missing", "user@example.com", "", "OU-002", "ou-002")
+	if !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("expected ErrUserNotFound, got %v", err)
+	}
+	expectMet(t, mock)
+}
+
+func TestPostgresStore_UpdateIdentity_Errors(t *testing.T) {
+	tests := []struct {
+		name   string
+		result func(*sqlmock.ExpectedExec)
+	}{
+		{name: "exec", result: func(e *sqlmock.ExpectedExec) { e.WillReturnError(errDB) }},
+		{name: "rows affected", result: func(e *sqlmock.ExpectedExec) { e.WillReturnResult(sqlmock.NewErrorResult(errDB)) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, mock := setupPostgresStore(t)
+			tt.result(mock.ExpectExec(updateIdentity).WithArgs("user@example.com", "", "OU-002", "ou-002", "user-123"))
+
+			err := st.UpdateIdentity(context.Background(), "user-123", "user@example.com", "", "OU-002", "ou-002")
+			if !errors.Is(err, errDB) || !strings.Contains(err.Error(), "database update failed") {
+				t.Fatalf("expected a wrapped database error, got %v", err)
 			}
 			expectMet(t, mock)
 		})

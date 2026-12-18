@@ -57,7 +57,7 @@ type UserProfileService interface {
 	//
 	// Implementation notes:
 	//   - Should be idempotent: calling multiple times with the same subject should be safe
-	//   - Called during first login after token validation
+	//   - Called on every request a user token authenticates, after the token validates
 	//   - Errors are logged but don't block authentication
 	//   - Should not return error if user already exists
 	// Returns user ID of the created or existing user, or an error if the operation fails.

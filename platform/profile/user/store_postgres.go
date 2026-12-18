@@ -44,18 +44,22 @@ func (s *postgresStore) Get(ctx context.Context, id string) (*Record, error) {
 	return &record, nil
 }
 
-// FindIDByIDPUserID returns the record ID of the user the identity provider knows as
-// idpUserID, and false when there is none.
-func (s *postgresStore) FindIDByIDPUserID(ctx context.Context, idpUserID string) (string, bool, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM user_records WHERE idp_user_id = $1`, idpUserID).Scan(&id)
+// FindByIDPUserID returns the ID and identity of the user the identity provider knows as
+// idpUserID, and false when there is none. A NULL phone_number reads as "".
+func (s *postgresStore) FindByIDPUserID(ctx context.Context, idpUserID string) (*Record, bool, error) {
+	record := Record{IDPUserID: idpUserID}
+	var phone sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, email, phone_number, ou_id, ou_handle FROM user_records WHERE idp_user_id = $1`, idpUserID,
+	).Scan(&record.ID, &record.Email, &phone, &record.OUID, &record.OUHandle)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", false, nil
+			return nil, false, nil
 		}
-		return "", false, fmt.Errorf("database query failed: %w", err)
+		return nil, false, fmt.Errorf("database query failed: %w", err)
 	}
-	return id, true, nil
+	record.PhoneNumber = phone.String
+	return &record, true, nil
 }
 
 // InsertIfAbsent adds record unless a user with its IDPUserID exists, and reports whether it
@@ -76,11 +80,24 @@ func (s *postgresStore) InsertIfAbsent(ctx context.Context, record *Record) (boo
 	return inserted > 0, nil
 }
 
+// UpdateIdentity sets the email, phone_number, ou_id and ou_handle of the user with id, and
+// its updated_at, or returns ErrUserNotFound.
+func (s *postgresStore) UpdateIdentity(ctx context.Context, id, email, phone, ouID, ouHandle string) error {
+	return s.updateUser(ctx,
+		`UPDATE user_records SET email = $1, phone_number = $2, ou_id = $3, ou_handle = $4, updated_at = now()
+		WHERE id = $5`, email, phone, ouID, ouHandle, id)
+}
+
 // UpdateData replaces the data of the user with id and sets its updated_at, or returns
 // ErrUserNotFound.
 func (s *postgresStore) UpdateData(ctx context.Context, id string, data []byte) error {
-	result, err := s.db.ExecContext(ctx,
-		`UPDATE user_records SET data = $1, updated_at = now() WHERE id = $2`, data, id)
+	return s.updateUser(ctx, `UPDATE user_records SET data = $1, updated_at = now() WHERE id = $2`, data, id)
+}
+
+// updateUser runs statement, an UPDATE of one user's row by its id, and returns
+// ErrUserNotFound when it changed no row.
+func (s *postgresStore) updateUser(ctx context.Context, statement string, args ...any) error {
+	result, err := s.db.ExecContext(ctx, statement, args...)
 	if err != nil {
 		return fmt.Errorf("database update failed: %w", err)
 	}
