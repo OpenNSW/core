@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"time"
 
+	sharedaudit "github.com/OpenNSW/core/shared/audit"
 	"github.com/OpenNSW/core/storage/drivers"
 	"github.com/google/uuid"
 )
@@ -73,6 +74,11 @@ const defaultMaxUploadSize int64 = 32 << 20
 // Service coordinates file storage operations and manages metadata
 type Service struct {
 	Driver StorageDriver
+
+	// auditor records Save, Download and Delete. Nil disables auditing.
+	// Upload and DownloadURL are left to the HTTP handler so a link is not
+	// recorded twice.
+	auditor sharedaudit.Auditor
 
 	// allowedUploadTypes limits Upload to these MIME types; nil allows any.
 	allowedUploadTypes map[string]struct{}
@@ -166,6 +172,32 @@ func NewService(driver StorageDriver, opts ...ServiceOption) *Service {
 		panic(err.Error())
 	}
 	return s
+}
+
+// WithAuditor records each Save, Download and Delete as a STORAGE audit event
+// by storage key and outcome. Nil disables auditing. Upload and DownloadURL
+// are not recorded here: the handler that issues those links records them.
+func (s *Service) WithAuditor(a sharedaudit.Auditor) {
+	if s == nil {
+		return
+	}
+	s.auditor = a
+}
+
+func (s *Service) record(ctx context.Context, action sharedaudit.Action, key string, err error) {
+	if s == nil || s.auditor == nil {
+		return
+	}
+	status := sharedaudit.StatusSuccess
+	if err != nil {
+		status = sharedaudit.StatusFailure
+	}
+	s.auditor.Audit(ctx, sharedaudit.Event{
+		EventType: "STORAGE",
+		Action:    action,
+		Status:    status,
+		TargetID:  key,
+	})
 }
 
 // checkUploadableInline reports a type clients may upload that the Service
@@ -279,8 +311,11 @@ func (s *Service) Save(ctx context.Context, filename, mime string, body io.Reade
 	id, key := newKey(filename)
 
 	if err := s.Driver.Save(ctx, key, body, mime); err != nil {
-		return nil, fmt.Errorf("failed to save file: %w", err)
+		err = fmt.Errorf("failed to save file: %w", err)
+		s.record(ctx, sharedaudit.ActionCreate, key, err)
+		return nil, err
 	}
+	s.record(ctx, sharedaudit.ActionCreate, key, nil)
 
 	return &FileMetadata{
 		ID:       id,
@@ -317,9 +352,12 @@ func checkKey(key string) error {
 // Download retrieves the file content and its MIME type
 func (s *Service) Download(ctx context.Context, key string) (io.ReadCloser, string, error) {
 	if err := checkKey(key); err != nil {
+		s.record(ctx, sharedaudit.ActionRead, key, err)
 		return nil, "", err
 	}
-	return s.Driver.Get(ctx, key)
+	body, mime, err := s.Driver.Get(ctx, key)
+	s.record(ctx, sharedaudit.ActionRead, key, err)
+	return body, mime, err
 }
 
 // Download is a time-limited URL for a stored file, with what the file is and
@@ -380,11 +418,13 @@ func (s *Service) presignTTL() time.Duration {
 // Delete removes a file from storage
 func (s *Service) Delete(ctx context.Context, key string) error {
 	if err := checkKey(key); err != nil {
+		s.record(ctx, sharedaudit.ActionDelete, key, err)
 		return err
 	}
 	err := s.Driver.Delete(ctx, key)
 	if err != nil {
-		return fmt.Errorf("failed to delete file: %w", err)
+		err = fmt.Errorf("failed to delete file: %w", err)
 	}
-	return nil
+	s.record(ctx, sharedaudit.ActionDelete, key, err)
+	return err
 }
