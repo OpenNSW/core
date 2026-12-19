@@ -2,6 +2,14 @@
 
 Contributions are welcome. For a detailed guide on setting up your local environment, creating feature branches, running unit tests, and validating builds, see the [Development Guide](docs/contributing/development.md).
 
+## Contributor License Agreement
+
+Before your first pull request to this repository can be merged, you need to sign the [Lanka Software Foundation Contributor License Agreement](https://cla-assistant.io/OpenNSW/core). It grants Lanka Software Foundation a license to your contributions, and you keep the copyright. Read it before you sign. If your employer may own what you write, read section 4 of the agreement first.
+
+If you haven't signed yet, the CLA Assistant bot comments on your pull request with a link to sign, and the `license/cla` check blocks the merge until every author of the pull request's commits has signed. Signatures are kept per repository, so each OpenNSW repository you contribute to asks you to sign.
+
+The bot matches each commit to a GitHub account by its author email. If the bot can't match a commit, add that email to your account under **Settings → Emails** and use the recheck link in the bot comment, or amend the commits to use an email that is on your account and push them again.
+
 ## Prerequisites
 
 | Tool | Version | Install |
@@ -134,6 +142,7 @@ Use `!` after the type for breaking changes: `feat!: rename Config struct`.
 | Test & Security | Blocking (after Quality Gate) | go test -race, gosec (informational) |
 | Vulnerability Scan | Blocking | govulncheck (call-graph reachability) |
 | Secret Scan | Blocking | gitleaks dir scan |
+| CLA (`license/cla`) | Blocking | Every commit author has signed the [CLA](#contributor-license-agreement). CLA Assistant reports it, not a workflow, and exempts `dependabot[bot]` and `github-actions[bot]` |
 
 CI enforces every gate independently of local hooks — `--no-verify` bypasses
 hooks but not CI.

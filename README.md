@@ -186,8 +186,9 @@ func Build(ctx context.Context, cfg *Config) (*App, error) {
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup,
-hooks, the Apache-2.0 license-header policy, and commit conventions.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the Contributor
+License Agreement, local setup, hooks, the Apache-2.0 license-header policy, and commit
+conventions.
 
 After cloning, install tools and enable git hooks in one step:
 
