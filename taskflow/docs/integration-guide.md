@@ -404,14 +404,14 @@ The step template sets two things for each extension. The extension's code sets 
 
 Only a `SYNC` extension in `PRE_RESUME` can refuse the call. `POST_RESUME` runs after the step has advanced, which cannot be undone. A declared extension that is not registered is treated like one that failed.
 
-Within a phase the `SYNC` extensions run first, in the order declared. The `ASYNC` ones are dispatched only once every `SYNC` one has passed, so nothing is announced for a call that was refused.
+Within a phase the `SYNC` extensions run first, in the order declared, and the `ASYNC` ones are dispatched only once they have all finished. In `PRE_RESUME` a failing `SYNC` extension refuses the call and nothing is dispatched, so nothing is announced for a refused call. In `POST_RESUME` a `SYNC` failure is only logged, and the `ASYNC` ones are still dispatched: the step has advanced either way.
 
 Every extension gets deep copies of the record and payload. The `SYNC` and the `ASYNC` extensions of a phase get separate copies, so one group never sees what the other changed. Its context carries an `extensions.Invocation` (read it with `extensions.InvocationFrom(ctx)`) naming the phase it runs in.
 
 `mode` must be `SYNC` or `ASYNC`, in upper case; a step template with any other value fails to load. Before overriding a default:
 
 - **`PRE_RESUME` with `ASYNC` does not guard.** Never use it for authorization: a required extension declared `ASYNC` is refused with `ErrStepNotGuarded` (see [Requiring an authorization extension](#requiring-an-authorization-extension)). It also runs before the workflow accepts the step, so it can report a submission that is then rejected as stale, and it runs on every draft save.
-- **`POST_RESUME` with `SYNC` adds its time to the call.** It runs on the request's context, so a caller that hangs up cancels it. Its errors still do not reach the caller.
+- **`POST_RESUME` with `SYNC` adds its time to the call.** It runs on the call's context: the request's, which a caller hanging up cancels, unless the step's plugin implements `plugins.Resumer` and resumed the step. Then the call has already moved to a context the caller cannot cancel, bounded by `resumeCompletionTimeout` (30 seconds), which the extension shares with completing the step. Its errors still do not reach the caller.
 
 By default each `ASYNC` run gets its own goroutine, and a process that stops first loses it. To bound concurrency, recover panics, or run `ASYNC` extensions inline in tests, pass your own:
 

@@ -88,8 +88,10 @@ func (s phaseSpec) split(phase types.ExecutionPhase, cfgs []types.ExtensionConfi
 // fire runs the extensions among cfgs that are declared in phase, each by its effective mode. It
 // is a no-op when the TaskManager has no extensions registry or none of cfgs is in phase.
 //
-// The SYNC extensions run first, inline. Only once they have all passed are the ASYNC ones handed
-// to the Dispatcher, so nothing is announced for a call a SYNC extension refused.
+// The SYNC extensions run first, inline, and the ASYNC ones are handed to the Dispatcher only once
+// they have all finished. In a phase that can refuse, a SYNC failure returns before anything is
+// dispatched, so nothing is announced for a refused call. In one that cannot, the failure is
+// logged and the ASYNC ones are still dispatched: the change they report has happened.
 //
 // Each group gets its own deep copies of record and payload, so no extension can change what the
 // caller persists or sends to the workflow, a SYNC extension's changes never reach an ASYNC one,
