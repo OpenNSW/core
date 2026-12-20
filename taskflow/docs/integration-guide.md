@@ -406,7 +406,7 @@ Only a `SYNC` extension in `PRE_RESUME` can refuse the call. `POST_RESUME` runs 
 
 Within a phase the `SYNC` extensions run first, in the order declared, and the `ASYNC` ones are dispatched only once they have all finished. In `PRE_RESUME` a failing `SYNC` extension refuses the call and nothing is dispatched, so nothing is announced for a refused call. In `POST_RESUME` a `SYNC` failure is only logged, and the `ASYNC` ones are still dispatched: the step has advanced either way.
 
-Every extension gets deep copies of the record and payload. The `SYNC` and the `ASYNC` extensions of a phase get separate copies, so one group never sees what the other changed. Its context carries an `extensions.Invocation` (read it with `extensions.InvocationFrom(ctx)`) naming the phase it runs in.
+The `SYNC` extensions of a phase share one deep copy of the record and payload, and the `ASYNC` extensions of that phase share another. Within a group, a later extension sees changes an earlier extension made to that copy. The two groups never see each other's changes, and the caller's record and payload are never changed. Each extension's context carries an `extensions.Invocation` (read it with `extensions.InvocationFrom(ctx)`) naming the phase it runs in.
 
 `mode` must be `SYNC` or `ASYNC`, in upper case; a step template with any other value fails to load. Before overriding a default:
 
