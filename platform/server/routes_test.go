@@ -188,6 +188,8 @@ func TestMountSharedRoutes_OptionalAndConditionalRoutes(t *testing.T) {
 			{http.MethodGet, "/api/v1/users/me", sc.ProfileRead},
 			{http.MethodPost, "/api/v1/internal/storage", sc.StorageInternalWrite},
 			{http.MethodGet, "/api/v1/companies", sc.CompanyRead},
+			{http.MethodPost, "/api/v1/admin/companies", sc.CompanyAdminWrite},
+			{http.MethodPatch, "/api/v1/admin/companies/c1", sc.CompanyAdminWrite},
 			{http.MethodPost, "/api/v1/payments/gw/webhook", sc.PaymentWebhookProcess},
 			{http.MethodPost, "/api/v1/payments/gw/validate", sc.PaymentWebhookValidate},
 		}
@@ -216,6 +218,8 @@ func TestMountSharedRoutes_OptionalAndConditionalRoutes(t *testing.T) {
 		for _, tc := range []struct{ method, path string }{
 			{http.MethodPost, "/api/v1/internal/storage"},
 			{http.MethodGet, "/api/v1/companies"},
+			{http.MethodPost, "/api/v1/admin/companies"},
+			{http.MethodPatch, "/api/v1/admin/companies/c1"},
 			{http.MethodPost, "/api/v1/payments/gw/webhook"},
 		} {
 			rec := httptest.NewRecorder()

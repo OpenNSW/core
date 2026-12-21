@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/OpenNSW/core/platform/audit"
 )
 
 // stubService is a minimal Service stub for handler tests. It captures the filter passed
@@ -67,6 +69,10 @@ func (s *stubService) ListCompanies(_ context.Context, filter ListFilter) (*List
 	return s.listResult, s.listErr
 }
 
+func newHandler(svc Service) *Handler {
+	return NewHandler(svc, nil, 1<<20)
+}
+
 func emptyResult() *ListResult {
 	return &ListResult{Items: []Summary{}, Total: 0, Offset: 0, Limit: 50}
 }
@@ -82,7 +88,7 @@ func TestHandler_HandleGetCompanies_Success(t *testing.T) { //nolint:gocyclo
 		Limit:  50,
 	}
 	stub := &stubService{listResult: result}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies", nil)
 	w := httptest.NewRecorder()
@@ -144,7 +150,7 @@ func TestHandler_HandleGetCompanies_Success(t *testing.T) { //nolint:gocyclo
 
 func TestHandler_HandleGetCompanies_RoleFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies?role=role-a", nil)
 	w := httptest.NewRecorder()
@@ -160,7 +166,7 @@ func TestHandler_HandleGetCompanies_RoleFilter(t *testing.T) {
 
 func TestHandler_HandleGetCompanies_EmptyRoleIsNoFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies?role=", nil)
 	w := httptest.NewRecorder()
@@ -176,7 +182,7 @@ func TestHandler_HandleGetCompanies_EmptyRoleIsNoFilter(t *testing.T) {
 
 func TestHandler_HandleGetCompanies_NameFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies?name=acme", nil)
 	w := httptest.NewRecorder()
@@ -192,7 +198,7 @@ func TestHandler_HandleGetCompanies_NameFilter(t *testing.T) {
 
 func TestHandler_HandleGetCompanies_CombinedFilter(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies?role=role-a&name=acme", nil)
 	w := httptest.NewRecorder()
@@ -211,7 +217,7 @@ func TestHandler_HandleGetCompanies_CombinedFilter(t *testing.T) {
 
 func TestHandler_HandleGetCompanies_PaginationParams(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies?offset=10&limit=25", nil)
 	w := httptest.NewRecorder()
@@ -231,7 +237,7 @@ func TestHandler_HandleGetCompanies_PaginationParams(t *testing.T) {
 
 func TestHandler_HandleGetCompanies_InvalidPagination(t *testing.T) {
 	stub := &stubService{listResult: emptyResult()}
-	h := NewHandler(stub)
+	h := newHandler(stub)
 
 	req := httptest.NewRequest(http.MethodGet, "/companies?limit=notanint", nil)
 	w := httptest.NewRecorder()
@@ -243,7 +249,7 @@ func TestHandler_HandleGetCompanies_InvalidPagination(t *testing.T) {
 }
 
 func TestHandler_HandleGetCompanies_ServiceError(t *testing.T) {
-	h := NewHandler(&stubService{listErr: errors.New("database down")})
+	h := newHandler(&stubService{listErr: errors.New("database down")})
 
 	req := httptest.NewRequest(http.MethodGet, "/companies", nil)
 	w := httptest.NewRecorder()
@@ -261,7 +267,7 @@ func (e *errorWriter) Write([]byte) (int, error) { return 0, errors.New("write e
 func (e *errorWriter) WriteHeader(int)           {}
 
 func TestHandler_HandleGetCompanies_EncodeError(t *testing.T) {
-	h := NewHandler(&stubService{listResult: &ListResult{Items: []Summary{{ID: "c-1"}}}})
+	h := newHandler(&stubService{listResult: &ListResult{Items: []Summary{{ID: "c-1"}}}})
 	req := httptest.NewRequest(http.MethodGet, "/companies", nil)
 	h.HandleGetCompanies(&errorWriter{header: http.Header{}}, req)
 }
@@ -292,7 +298,7 @@ func decodeRecord(t *testing.T, w *httptest.ResponseRecorder) Record {
 
 func TestHandler_HandleCreateCompany_Success(t *testing.T) {
 	stub := &stubService{}
-	w := doCreateCompany(NewHandler(stub), `{"id":"co-1","name":"ACME","ouHandle":" acme ","roles":["role-a"],"data":{"k":"v"}}`)
+	w := doCreateCompany(newHandler(stub), `{"id":"co-1","name":"ACME","ouHandle":" acme ","roles":["role-a"],"data":{"k":"v"}}`)
 
 	if w.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body)
@@ -314,7 +320,7 @@ func TestHandler_HandleCreateCompany_OUHandleRequired(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			stub := &stubService{}
-			if w := doCreateCompany(NewHandler(stub), body); w.Code != http.StatusBadRequest {
+			if w := doCreateCompany(newHandler(stub), body); w.Code != http.StatusBadRequest {
 				t.Fatalf("expected 400, got %d", w.Code)
 			}
 			if stub.written != nil {
@@ -327,7 +333,7 @@ func TestHandler_HandleCreateCompany_OUHandleRequired(t *testing.T) {
 func TestHandler_HandleUpdateCompany_OnlyGivenFields(t *testing.T) {
 	stored := &Record{ID: "co-1", Name: "ACME Ltd", OUHandle: "acme", Roles: Roles{"role-a"}, Data: []byte(`{}`)}
 	stub := &stubService{stored: stored}
-	w := doUpdateCompany(NewHandler(stub), "co-1", `{"name":"ACME Ltd"}`)
+	w := doUpdateCompany(newHandler(stub), "co-1", `{"name":"ACME Ltd"}`)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body)
@@ -346,7 +352,7 @@ func TestHandler_HandleUpdateCompany_OnlyGivenFields(t *testing.T) {
 
 func TestHandler_HandleUpdateCompany_AllFields(t *testing.T) {
 	stub := &stubService{stored: &Record{ID: "co-1"}}
-	w := doUpdateCompany(NewHandler(stub), "co-1", `{"name":"ACME","ouHandle":"acme-ou","roles":[],"data":{"k":"v"}}`)
+	w := doUpdateCompany(newHandler(stub), "co-1", `{"name":"ACME","ouHandle":"acme-ou","roles":[],"data":{"k":"v"}}`)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body)
@@ -359,7 +365,7 @@ func TestHandler_HandleUpdateCompany_AllFields(t *testing.T) {
 
 func TestHandler_HandleUpdateCompany_NotFoundAfterEmptyUpdate(t *testing.T) {
 	stub := &stubService{getErr: ErrCompanyNotFound}
-	if w := doUpdateCompany(NewHandler(stub), "co-9", `{}`); w.Code != http.StatusNotFound {
+	if w := doUpdateCompany(newHandler(stub), "co-9", `{}`); w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", w.Code)
 	}
 }
@@ -373,7 +379,7 @@ func TestHandler_CompanyWrites_BadRequestBody(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			stub := &stubService{}
-			h := NewHandler(stub)
+			h := newHandler(stub)
 			if w := doCreateCompany(h, body); w.Code != http.StatusBadRequest {
 				t.Errorf("create: expected 400, got %d", w.Code)
 			}
@@ -389,7 +395,7 @@ func TestHandler_CompanyWrites_BadRequestBody(t *testing.T) {
 
 func TestHandler_HandleUpdateCompany_IDInBodyRefused(t *testing.T) {
 	stub := &stubService{}
-	if w := doUpdateCompany(NewHandler(stub), "co-1", `{"id":"co-2","name":"ACME"}`); w.Code != http.StatusBadRequest {
+	if w := doUpdateCompany(newHandler(stub), "co-1", `{"id":"co-2","name":"ACME"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", w.Code)
 	}
 	if stub.fields != nil {
@@ -412,7 +418,7 @@ func TestHandler_CompanyWrites_ServiceErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.err.Error(), func(t *testing.T) {
-			h := NewHandler(&stubService{writeErr: tt.err})
+			h := newHandler(&stubService{writeErr: tt.err})
 			if w := doCreateCompany(h, `{"id":"co-1","name":"ACME","ouHandle":"acme"}`); w.Code != tt.want {
 				t.Errorf("create: expected %d, got %d", tt.want, w.Code)
 			}
@@ -420,5 +426,114 @@ func TestHandler_CompanyWrites_ServiceErrors(t *testing.T) {
 				t.Errorf("update: expected %d, got %d", tt.want, w.Code)
 			}
 		})
+	}
+}
+
+func TestHandler_CompanyWrites_Audit(t *testing.T) {
+	tests := []struct {
+		name       string
+		writeErr   error
+		do         func(h *Handler) *httptest.ResponseRecorder
+		wantAction audit.Action
+		wantFields []string
+	}{
+		{
+			name: "create",
+			do: func(h *Handler) *httptest.ResponseRecorder {
+				return doCreateCompany(h, `{"id":"co-1","name":"ACME","ouHandle":"acme","roles":["role-a"]}`)
+			},
+			wantAction: audit.ActionCreate,
+			wantFields: []string{"id", "name", "ouHandle", "roles"},
+		},
+		{
+			name: "update",
+			do: func(h *Handler) *httptest.ResponseRecorder {
+				return doUpdateCompany(h, "co-1", `{"ouHandle":"acme","data":{}}`)
+			},
+			wantAction: audit.ActionUpdate,
+			wantFields: []string{"ouHandle", "data"},
+		},
+		{
+			name:     "create fails",
+			writeErr: ErrCompanyConflict,
+			do: func(h *Handler) *httptest.ResponseRecorder {
+				return doCreateCompany(h, `{"id":"co-1","name":"ACME","ouHandle":"acme"}`)
+			},
+			wantAction: audit.ActionCreate,
+			wantFields: []string{"id", "name", "ouHandle"},
+		},
+		{
+			name:       "update fails",
+			writeErr:   ErrCompanyNotFound,
+			do:         func(h *Handler) *httptest.ResponseRecorder { return doUpdateCompany(h, "co-1", `{}`) },
+			wantAction: audit.ActionUpdate,
+			wantFields: []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			auditor, sink := audit.NewWithCapture()
+			tt.do(NewHandler(&stubService{writeErr: tt.writeErr, stored: &Record{ID: "co-1"}}, auditor, 1<<20))
+
+			recs := sink.Records()
+			if len(recs) != 1 {
+				t.Fatalf("expected 1 audit record, got %d", len(recs))
+			}
+			r := recs[0]
+			if r.EventType != audit.EventCompany || r.TargetType != audit.TargetCompany || r.TargetID != "co-1" ||
+				r.Action != tt.wantAction || r.ActorType != audit.ActorAdmin {
+				t.Fatalf("unexpected audit record: %+v", r)
+			}
+			if fields, _ := r.Metadata["fields"].([]string); !slices.Equal(fields, tt.wantFields) {
+				t.Errorf("fields = %v, want %v", r.Metadata["fields"], tt.wantFields)
+			}
+			wantStatus := audit.StatusSuccess
+			if tt.writeErr != nil {
+				wantStatus = audit.StatusFailure
+				if r.Metadata["error"] != tt.writeErr.Error() {
+					t.Errorf("error = %v, want %q", r.Metadata["error"], tt.writeErr.Error())
+				}
+			} else if _, ok := r.Metadata["error"]; ok {
+				t.Errorf("expected no error on success, got %v", r.Metadata["error"])
+			}
+			if r.Status != wantStatus {
+				t.Errorf("status = %s, want %s", r.Status, wantStatus)
+			}
+		})
+	}
+}
+
+func TestHandler_CompanyWrites_NoAuditWhenRefusedBeforeWrite(t *testing.T) {
+	auditor, sink := audit.NewWithCapture()
+	h := NewHandler(&stubService{}, auditor, 1<<20)
+	doCreateCompany(h, `{"id":"co-1","name":"ACME"}`)
+	doUpdateCompany(h, "co-1", `{"name":`)
+	if recs := sink.Records(); len(recs) != 0 {
+		t.Fatalf("expected no audit records, got %+v", recs)
+	}
+}
+
+func TestHandler_CompanyWrites_NilAuditor(t *testing.T) {
+	h := NewHandler(&stubService{stored: &Record{ID: "co-1"}}, nil, 1<<20)
+	if w := doCreateCompany(h, `{"id":"co-1","name":"ACME","ouHandle":"acme"}`); w.Code != http.StatusCreated {
+		t.Fatalf("create: expected 201, got %d", w.Code)
+	}
+	if w := doUpdateCompany(h, "co-1", `{"name":"ACME"}`); w.Code != http.StatusOK {
+		t.Fatalf("update: expected 200, got %d", w.Code)
+	}
+}
+
+func TestHandler_CompanyWrites_BodyTooLarge(t *testing.T) {
+	stub := &stubService{}
+	h := NewHandler(stub, nil, 16)
+	body := `{"id":"co-1","name":"ACME","ouHandle":"acme"}`
+	if w := doCreateCompany(h, body); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("create: expected 413, got %d", w.Code)
+	}
+	if w := doUpdateCompany(h, "co-1", body); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("update: expected 413, got %d", w.Code)
+	}
+	if stub.written != nil || stub.fields != nil {
+		t.Errorf("expected the service not to be called")
 	}
 }

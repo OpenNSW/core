@@ -95,13 +95,13 @@ func TestService_UpdateCompanyFieldsRefusesWhatTheDatabaseCannotStore(t *testing
 func TestHandler_HandleCreateCompany_IDForm(t *testing.T) {
 	for _, id := range []string{"Acme", "acme ltd", "acme/ltd", "acme_ltd"} {
 		stub := &stubService{}
-		w := doCreateCompany(NewHandler(stub), `{"id":"`+id+`","name":"ACME","ouHandle":"acme"}`)
+		w := doCreateCompany(newHandler(stub), `{"id":"`+id+`","name":"ACME","ouHandle":"acme"}`)
 		if w.Code != http.StatusBadRequest || stub.written != nil {
 			t.Errorf("id %q: expected 400 before the service, got %d", id, w.Code)
 		}
 	}
 	stub := &stubService{}
-	if w := doCreateCompany(NewHandler(stub), `{"id":" acme-pvt-ltd ","name":"ACME","ouHandle":"acme"}`); w.Code != http.StatusCreated || stub.written.ID != "acme-pvt-ltd" {
+	if w := doCreateCompany(newHandler(stub), `{"id":" acme-pvt-ltd ","name":"ACME","ouHandle":"acme"}`); w.Code != http.StatusCreated || stub.written.ID != "acme-pvt-ltd" {
 		t.Errorf("expected a trimmed slug ID to be accepted, got %d", w.Code)
 	}
 }

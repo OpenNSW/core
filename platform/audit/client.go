@@ -61,6 +61,11 @@ func StorageEvent(action Action, targetID string, failure bool, metadata map[str
 	return newEvent(EventStorage, action, TargetStorage, targetID, failure, metadata)
 }
 
+// CompanyEvent is a company audit event. See ConsignmentEvent.
+func CompanyEvent(action Action, targetID string, failure bool, metadata map[string]any) Event {
+	return newEvent(EventCompany, action, TargetCompany, targetID, failure, metadata)
+}
+
 func newEvent(eventType EventType, action Action, targetType TargetType, targetID string, failure bool, metadata map[string]any) Event {
 	return Event{
 		EventType:  eventType,

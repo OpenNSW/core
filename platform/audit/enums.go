@@ -20,6 +20,7 @@ const (
 	EventPayment     EventType = "PAYMENT_EVENT"
 	EventUserMgmt    EventType = "USER_MANAGEMENT"
 	EventCustoms     EventType = "CUSTOMS_EVENT"
+	EventCompany     EventType = "COMPANY_EVENT"
 
 	ActionCreate        Action = "CREATE"
 	ActionRead          Action = "READ"
@@ -34,6 +35,7 @@ const (
 	TargetDeclaration     TargetType = "CUSTOMS_DECLARATION"
 	TargetDispatchNote    TargetType = "CARGO_DISPATCH_NOTE"
 	TargetCustomsCallback TargetType = "CUSTOMS_CALLBACK"
+	TargetCompany         TargetType = "COMPANY"
 
 	ActorAdmin   ActorType = "ADMIN"
 	ActorMember  ActorType = "MEMBER"

@@ -4,6 +4,7 @@
 package company
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,16 +13,22 @@ import (
 
 	"github.com/OpenNSW/core/httputil"
 	"github.com/OpenNSW/core/pagination"
+
+	"github.com/OpenNSW/core/platform/audit"
 )
 
-// Handler exposes company profile endpoints.
+// Handler exposes company profile endpoints, auditing every company create and update.
 type Handler struct {
-	svc Service
+	svc   Service
+	audit audit.Auditor
+	// maxRequestBytes caps a company create or update request body.
+	maxRequestBytes int64
 }
 
-// NewHandler creates a new company HTTP handler.
-func NewHandler(svc Service) *Handler {
-	return &Handler{svc: svc}
+// NewHandler creates a new company HTTP handler. A nil auditor records nothing.
+// maxRequestBytes caps a company create or update request body.
+func NewHandler(svc Service, auditor audit.Auditor, maxRequestBytes int64) *Handler {
+	return &Handler{svc: svc, audit: auditor, maxRequestBytes: maxRequestBytes}
 }
 
 // HandleGetCompanies handles GET /companies.
@@ -54,9 +61,6 @@ func (h *Handler) HandleGetCompanies(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, result)
 }
 
-// maxCompanyRequestBytes is the most a company create or update body may hold.
-const maxCompanyRequestBytes = 1 << 20
-
 // CreateCompanyRequest is the body of POST /admin/companies. ID, Name and OUHandle are
 // required, and ID has the form validNewID checks. Roles default to none and Data to {}.
 type CreateCompanyRequest struct {
@@ -80,7 +84,7 @@ type UpdateCompanyRequest struct {
 // created, 400 for an invalid body, and 409 when another company has its ID or OU handle.
 func (h *Handler) HandleCreateCompany(w http.ResponseWriter, r *http.Request) {
 	var req CreateCompanyRequest
-	if err := httputil.DecodeJSON(w, r, maxCompanyRequestBytes, &req); err != nil {
+	if err := httputil.DecodeJSON(w, r, h.maxRequestBytes, &req); err != nil {
 		httputil.WriteDecodeError(w, r, err)
 		return
 	}
@@ -96,10 +100,13 @@ func (h *Handler) HandleCreateCompany(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record := &Record{ID: id, Name: req.Name, OUHandle: ouHandle, Roles: req.Roles, Data: req.Data}
+	fields := createdFields(req)
 	if err := h.svc.CreateCompany(r.Context(), record); err != nil {
+		h.auditWrite(r.Context(), audit.ActionCreate, id, fields, err)
 		writeCompanyWriteError(w, r, "failed to create company", err)
 		return
 	}
+	h.auditWrite(r.Context(), audit.ActionCreate, record.ID, fields, nil)
 	httputil.JSON(w, http.StatusCreated, record)
 }
 
@@ -109,20 +116,67 @@ func (h *Handler) HandleCreateCompany(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleUpdateCompany(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req UpdateCompanyRequest
-	if err := httputil.DecodeJSON(w, r, maxCompanyRequestBytes, &req); err != nil {
+	if err := httputil.DecodeJSON(w, r, h.maxRequestBytes, &req); err != nil {
 		httputil.WriteDecodeError(w, r, err)
 		return
 	}
+	fields := updatedFields(req)
 	if err := h.svc.UpdateCompanyFields(r.Context(), id, CompanyFieldsUpdate(req)); err != nil {
+		h.auditWrite(r.Context(), audit.ActionUpdate, id, fields, err)
 		writeCompanyWriteError(w, r, "failed to update company", err)
 		return
 	}
+	h.auditWrite(r.Context(), audit.ActionUpdate, id, fields, nil)
 	record, err := h.svc.GetCompanyByID(r.Context(), id)
 	if err != nil {
 		writeCompanyWriteError(w, r, "failed to read updated company", err)
 		return
 	}
 	httputil.JSON(w, http.StatusOK, record)
+}
+
+// auditWrite records an admin's company create or update, as a failure when err is not nil.
+func (h *Handler) auditWrite(ctx context.Context, action audit.Action, id string, fields []string, err error) {
+	if h.audit == nil {
+		return
+	}
+	metadata := map[string]any{"fields": fields}
+	if err != nil {
+		metadata["error"] = err.Error()
+	}
+	e := audit.CompanyEvent(action, id, err != nil, metadata)
+	e.ActorType = audit.ActorAdmin
+	h.audit.Audit(ctx, e)
+}
+
+// createdFields names the fields a create request gives.
+func createdFields(req CreateCompanyRequest) []string {
+	fields := []string{"id", "name", "ouHandle"}
+	if req.Roles != nil {
+		fields = append(fields, "roles")
+	}
+	if req.Data != nil {
+		fields = append(fields, "data")
+	}
+	return fields
+}
+
+// updatedFields names the fields an update request gives.
+func updatedFields(req UpdateCompanyRequest) []string {
+	fields := []string{}
+	if req.Name != nil {
+		fields = append(fields, "name")
+	}
+	if req.OUHandle != nil {
+		fields = append(fields, "ouHandle")
+	}
+	if req.Roles != nil {
+		fields = append(fields, "roles")
+	}
+	if req.Data != nil {
+		fields = append(fields, "data")
+	}
+	return fields
 }
 
 // writeCompanyWriteError answers an error from writing a company: 400 for an invalid company,

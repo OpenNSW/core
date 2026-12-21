@@ -104,7 +104,9 @@ func WithPaymentRoutes() Option {
 	}
 }
 
-// WithCompanyRoutes mounts the company lookup route (GET /api/v1/companies).
+// WithCompanyRoutes mounts the company lookup route (GET /api/v1/companies) and the admin's
+// company create and update routes (POST /api/v1/admin/companies and
+// PATCH /api/v1/admin/companies/{id}).
 func WithCompanyRoutes() Option {
 	return func(o *buildOptions) {
 		o.mountCompanyRoutes = true

@@ -100,6 +100,8 @@ func mountSharedRoutes(mux *http.ServeMux, h sharedHandlers, auth RouteAuth, sc 
 
 	if h.company != nil {
 		mux.Handle("GET /api/v1/companies", auth.Require(sc.CompanyRead, http.HandlerFunc(h.company.HandleGetCompanies)))
+		mux.Handle("POST /api/v1/admin/companies", auth.Require(sc.CompanyAdminWrite, http.HandlerFunc(h.company.HandleCreateCompany)))
+		mux.Handle("PATCH /api/v1/admin/companies/{id}", auth.Require(sc.CompanyAdminWrite, http.HandlerFunc(h.company.HandleUpdateCompany)))
 	}
 	if h.payment != nil {
 		mux.Handle("POST /api/v1/payments/{gatewayId}/webhook", auth.Require(sc.PaymentWebhookProcess, http.HandlerFunc(h.payment.HandleWebhook)))
