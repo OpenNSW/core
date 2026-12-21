@@ -189,7 +189,8 @@ func (tm *TaskManager) registryFor(ctx context.Context, taskTemplateID string, v
 
 // StartTask is called by the parent workflow engine when it activates a TASK node.
 // It looks up the template registry, creates a single DB record with parent
-// coordinates, and kicks off the Task's internal workflow.
+// coordinates, and kicks off the Task's internal workflow. Once the workflow has
+// started, it fires the task template's TASK_STARTED extensions with payload.Inputs.
 //
 // An error retrying can't fix (a missing or invalid artifact, a definition the task can't run) is
 // returned as a non-retryable Temporal error, so the parent's node parks at once instead of being
@@ -268,6 +269,14 @@ func (tm *TaskManager) StartTask(ctx context.Context, payload engine.TaskPayload
 		return nil, fmt.Errorf("failed to start task workflow: %v", err)
 	}
 	tm.logger.InfoContext(ctx, "task workflow started", "task_workflow_id", taskWorkflowID, "task_id", taskID)
+
+	// The task has started only now that its workflow runs: a workflow that failed to start fires
+	// nothing. TASK_STARTED cannot refuse, so its extensions' errors are only logged. StartTask is an
+	// Activity and can be retried, and InitTask and StartWorkflow both accept a repeat, so the phase
+	// can fire more than once for one task.
+	if err := tm.fire(ctx, types.PhaseTaskStarted, record, payload.Inputs, template.Extensions); err != nil {
+		tm.logger.ErrorContext(ctx, "task extensions not run", "phase", types.PhaseTaskStarted, "task_id", taskID, "error", err)
+	}
 	return nil, activity.ErrResultPending
 }
 

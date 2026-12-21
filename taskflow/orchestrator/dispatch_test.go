@@ -11,15 +11,17 @@ import (
 	"testing"
 
 	"github.com/OpenNSW/core/artifact/adapter/types"
+	"github.com/OpenNSW/core/shared/deepcopy"
 	"github.com/OpenNSW/core/taskflow/extensions"
 	"github.com/OpenNSW/core/taskflow/store"
 )
 
 // seen is what one extension run received.
 type seen struct {
-	inv    extensions.Invocation
-	hasInv bool
-	record store.TaskRecord
+	inv     extensions.Invocation
+	hasInv  bool
+	record  store.TaskRecord
+	payload map[string]any
 }
 
 // recordingExtension records every run and returns err.
@@ -28,9 +30,9 @@ type recordingExtension struct {
 	err  error
 }
 
-func (e *recordingExtension) Execute(ctx context.Context, record *store.TaskRecord, _ map[string]any, _ json.RawMessage) error {
+func (e *recordingExtension) Execute(ctx context.Context, record *store.TaskRecord, payload map[string]any, _ json.RawMessage) error {
 	inv, ok := extensions.InvocationFrom(ctx)
-	e.runs = append(e.runs, seen{inv: inv, hasInv: ok, record: record.DeepCopy()})
+	e.runs = append(e.runs, seen{inv: inv, hasInv: ok, record: record.DeepCopy(), payload: deepcopy.Map(payload)})
 	// Mutations must not reach the row (the read-only contract).
 	if record.Data != nil {
 		record.Data["mutated"] = true
