@@ -40,7 +40,7 @@ func DefaultScopes() Scopes {
 		WorkflowInject:         "workflow:inject",
 		ProfileRead:            "profile:read",
 		CompanyRead:            "company:read",
-		CompanyAdminWrite:      "company:admin-write",
+		CompanyAdminWrite:      "company:adminwrite",
 		StorageRead:            "storage:read",
 		StorageWrite:           "storage:write",
 		StorageInternalWrite:   "storage:internal-write",
