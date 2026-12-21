@@ -98,8 +98,9 @@ func (s phaseSpec) split(phase types.ExecutionPhase, cfgs []types.ExtensionConfi
 //
 // Each group gets its own deep copies of record and payload, so no extension can change what the
 // caller persists or sends to the workflow, a SYNC extension's changes never reach an ASYNC one,
-// and a dispatched run shares no maps with the caller. The context every extension receives
-// carries an extensions.Invocation naming phase.
+// and a dispatched run shares no maps with the caller. The copies are deepcopy.Map's: they cover
+// JSON-shaped values, and a typed container (a []string, say) is shared, not copied. The context
+// every extension receives carries an extensions.Invocation naming phase.
 //
 // fire returns an error only when a SYNC extension fails in a phase that can refuse, or for an
 // unknown phase, which is a programming error in the orchestrator.
