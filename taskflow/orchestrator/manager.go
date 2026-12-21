@@ -402,7 +402,8 @@ func (tm *TaskManager) StartTaskStep(ctx context.Context, payload engine.TaskPay
 // between them is repaired by Temporal retrying the whole call:
 //
 //  1. The task row is set to COMPLETED at completion.Seq, guarded so it only matches if no later
-//     step exists. A repeat matches again.
+//     step exists. A repeat matches again. When it matches, the task template's TASK_COMPLETED
+//     extensions fire, with completion.FinalVariables as the payload; they cannot stop step 2.
 //  2. The parent's Activity is completed through onTaskCompleted. If the parent step is no longer
 //     pending, an earlier attempt already woke it, which is success.
 //
@@ -442,6 +443,10 @@ func (tm *TaskManager) HandleTaskCompletion(ctx context.Context, completion engi
 		// Nothing later than the end of the workflow should be on the row. Still wake the parent: the
 		// workflow has ended, and holding it back would hang the parent.
 		tm.logger.WarnContext(ctx, "task row was already past the completion; not marked completed", "task_id", record.TaskID, "seq", completion.Seq)
+	} else {
+		// Only a completion that marked the row fires, before the parent is woken, so a SYNC
+		// extension finishes first.
+		tm.fireTaskCompleted(ctx, record, completion)
 	}
 
 	err = tm.onTaskCompleted(record.ParentWorkflowID, record.ParentStepID, completion.FinalVariables)
@@ -454,6 +459,35 @@ func (tm *TaskManager) HandleTaskCompletion(ctx context.Context, completion engi
 		return err
 	}
 	return nil
+}
+
+// fireTaskCompleted fires the TASK_COMPLETED extensions of record's task template, for a completion
+// that has just marked the row COMPLETED. It never fails the completion, so the parent is always
+// woken: the phase cannot refuse, and a task template that can't be loaded (missing from the
+// task's manifest version, say) is logged and its extensions skipped, since retrying would not
+// bring it back and would hold up the parent.
+//
+// HandleTaskCompletion is an Activity, and a retry marks the row again, so the phase can fire more
+// than once for one task.
+func (tm *TaskManager) fireTaskCompleted(ctx context.Context, record store.TaskRecord, completion engine.WorkflowCompletion) {
+	if tm.extensionsRegistry == nil {
+		// Nothing could run: don't load the template only to skip its extensions.
+		return
+	}
+	reg, err := tm.registryFor(ctx, record.TaskTemplateID, record.ManifestVersion)
+	var template types.TaskTemplate
+	if err == nil {
+		template, err = tasktemplate.Load(ctx, reg, record.TaskTemplateID)
+	}
+	if err != nil {
+		tm.logger.ErrorContext(ctx, "task extensions not run: task template not loaded", "phase", types.PhaseTaskCompleted, "task_id", record.TaskID, "task_template_id", record.TaskTemplateID, "error", err)
+		return
+	}
+
+	record.State, record.Seq = store.StateCompleted, completion.Seq
+	if err := tm.fire(ctx, types.PhaseTaskCompleted, record, completion.FinalVariables, template.Extensions); err != nil {
+		tm.logger.ErrorContext(ctx, "task extensions not run", "phase", types.PhaseTaskCompleted, "task_id", record.TaskID, "error", err)
+	}
 }
 
 // CompleteTaskStepByToken is CompleteTaskStep for a caller that holds the callback token the

@@ -13,6 +13,7 @@ import (
 
 	"github.com/OpenNSW/core/artifact/adapter/types"
 	"github.com/OpenNSW/core/taskflow/extensions"
+	"github.com/OpenNSW/core/taskflow/store"
 	engine "github.com/OpenNSW/core/workflow"
 )
 
@@ -142,5 +143,167 @@ func TestStartTask_TemplateWithoutExtensionsFiresNothing(t *testing.T) {
 		if exts.runs(id) != 0 {
 			t.Errorf("%s ran for a template that declares no extensions", id)
 		}
+	}
+}
+
+// completingFixture is taskPhasesFixture with completionFixture's task (its last step, seq 6,
+// submitted) on task template templateID. onCompleted is the parent wake-up; it gets the
+// extensions so it can check what ran before it.
+func completingFixture(t *testing.T, templateID string, onCompleted func(taskPhaseExtensions) error) (*TaskManager, *safeMockTaskStore, taskPhaseExtensions, *[]func()) {
+	t.Helper()
+	tm, db, exts, queued := taskPhasesFixture(t, &mockTemporalManager{})
+	db.InitTask(context.Background(), store.TaskRecord{
+		ManifestVersion: 1, TaskTemplateID: templateID,
+		TaskID: wakeTaskID, TaskWorkflowID: "task-wf", State: "STARTING", Data: map[string]any{"in": "value"},
+		ParentWorkflowID: "parent-wf", ParentStepID: "parent-step",
+	})
+	if _, err := db.ClaimStep(context.Background(), wakeTaskID, store.StepClaim{StepID: stepB, Seq: 6, State: store.StateStartingStep}); err != nil {
+		t.Fatal(err)
+	}
+	tm.onTaskCompleted = func(string, string, map[string]any) error { return onCompleted(exts) }
+	return tm, db, exts, queued
+}
+
+// TASK_COMPLETED fires once the row is marked completed, before the parent is woken: the SYNC
+// extension has finished by then, and the ASYNC one is dispatched. Both get the completed record
+// and the workflow's final variables as the payload.
+func TestHandleTaskCompletion_FiresTaskCompletedBeforeWakingTheParent(t *testing.T) {
+	woken := false
+	tm, _, exts, queued := completingFixture(t, "test_template_with_extensions", func(exts taskPhaseExtensions) error {
+		woken = true
+		if exts.runs("completed-sync") != 1 {
+			t.Error("parent woken before the SYNC TASK_COMPLETED extension ran")
+		}
+		return nil
+	})
+
+	if err := tm.HandleTaskCompletion(context.Background(), completion(6)); err != nil {
+		t.Fatalf("HandleTaskCompletion: %v", err)
+	}
+	if !woken || len(*queued) != 1 {
+		t.Fatalf("woken = %v, queued = %d; want true, 1", woken, len(*queued))
+	}
+	drain(queued)
+
+	for _, id := range []string{"completed-sync", "completed-async"} {
+		if exts.runs(id) != 1 {
+			t.Fatalf("%s runs = %d, want 1", id, exts.runs(id))
+		}
+		got := exts[id].runs[0]
+		if got.inv.Phase != types.PhaseTaskCompleted {
+			t.Errorf("%s phase = %s, want %s", id, got.inv.Phase, types.PhaseTaskCompleted)
+		}
+		if got.record.TaskID != wakeTaskID || got.record.State != store.StateCompleted || got.record.Seq != 6 {
+			t.Errorf("%s record = (%q, %q, %d), want (%q, %q, 6)", id, got.record.TaskID, got.record.State, got.record.Seq, wakeTaskID, store.StateCompleted)
+		}
+		if want := completion(6).FinalVariables; !reflect.DeepEqual(got.payload, want) {
+			t.Errorf("%s payload = %v, want the final variables %v", id, got.payload, want)
+		}
+	}
+	for _, id := range []string{"started-sync", "started-async"} {
+		if exts.runs(id) != 0 {
+			t.Errorf("%s ran on completion", id)
+		}
+	}
+}
+
+// Only a completion that marked the row fires. A cancelled task drops the completion, and a row
+// already past it is left alone (the parent is still woken); neither fires anything.
+func TestHandleTaskCompletion_UnmarkedCompletionFiresNothing(t *testing.T) {
+	t.Run("cancelled task", func(t *testing.T) {
+		tm, db, exts, queued := completingFixture(t, "test_template_with_extensions", func(taskPhaseExtensions) error {
+			t.Error("parent woken for a cancelled task")
+			return nil
+		})
+		if _, err := db.CancelTask(context.Background(), wakeTaskID); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := tm.HandleTaskCompletion(context.Background(), completion(6)); err != nil {
+			t.Fatalf("HandleTaskCompletion: %v", err)
+		}
+		if exts.runs("completed-sync") != 0 || len(*queued) != 0 {
+			t.Errorf("completed-sync runs = %d, queued = %d; want 0, 0", exts.runs("completed-sync"), len(*queued))
+		}
+	})
+
+	t.Run("row past the completion", func(t *testing.T) {
+		woken := false
+		tm, _, exts, queued := completingFixture(t, "test_template_with_extensions", func(taskPhaseExtensions) error {
+			woken = true
+			return nil
+		})
+
+		if err := tm.HandleTaskCompletion(context.Background(), completion(5)); err != nil {
+			t.Fatalf("HandleTaskCompletion: %v", err)
+		}
+		if !woken {
+			t.Error("parent not woken")
+		}
+		if exts.runs("completed-sync") != 0 || len(*queued) != 0 {
+			t.Errorf("completed-sync runs = %d, queued = %d; want 0, 0", exts.runs("completed-sync"), len(*queued))
+		}
+	})
+}
+
+// TASK_COMPLETED never holds up the parent: not when an extension fails, and not when the task
+// template can't be loaded.
+func TestHandleTaskCompletion_TaskCompletedNeverBlocksTheParent(t *testing.T) {
+	t.Run("failing extension", func(t *testing.T) {
+		woken := false
+		tm, _, exts, queued := completingFixture(t, "test_template_with_extensions", func(taskPhaseExtensions) error {
+			woken = true
+			return nil
+		})
+		exts["completed-sync"].err = errors.New("audit store down")
+
+		if err := tm.HandleTaskCompletion(context.Background(), completion(6)); err != nil {
+			t.Fatalf("HandleTaskCompletion = %v, want nil", err)
+		}
+		drain(queued)
+		if !woken || exts.runs("completed-async") != 1 {
+			t.Errorf("woken = %v, completed-async runs = %d; want true, 1", woken, exts.runs("completed-async"))
+		}
+	})
+
+	t.Run("task template not loaded", func(t *testing.T) {
+		woken := false
+		tm, db, exts, queued := completingFixture(t, "removed_from_the_manifest", func(taskPhaseExtensions) error {
+			woken = true
+			return nil
+		})
+
+		if err := tm.HandleTaskCompletion(context.Background(), completion(6)); err != nil {
+			t.Fatalf("HandleTaskCompletion = %v, want nil", err)
+		}
+		if !woken || wakeRow(t, db).State != store.StateCompleted {
+			t.Errorf("woken = %v, row = %q; want the task completed and the parent woken", woken, wakeRow(t, db).State)
+		}
+		if exts.runs("completed-sync") != 0 || len(*queued) != 0 {
+			t.Errorf("completed-sync runs = %d, queued = %d; want 0, 0", exts.runs("completed-sync"), len(*queued))
+		}
+	})
+}
+
+// HandleTaskCompletion is retried when waking the parent fails, and the retry marks the row again,
+// so TASK_COMPLETED fires again: the phase is at-least-once.
+func TestHandleTaskCompletion_RetryFiresTaskCompletedAgain(t *testing.T) {
+	calls := 0
+	tm, _, exts, _ := completingFixture(t, "test_template_with_extensions", func(taskPhaseExtensions) error {
+		calls++
+		if calls == 1 {
+			return errors.New("parent unreachable")
+		}
+		return nil
+	})
+
+	if err := tm.HandleTaskCompletion(context.Background(), completion(6)); err == nil {
+		t.Fatal("first attempt succeeded, want the wake-up error")
+	}
+	if err := tm.HandleTaskCompletion(context.Background(), completion(6)); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if exts.runs("completed-sync") != 2 {
+		t.Errorf("completed-sync runs = %d, want 2 (once per attempt)", exts.runs("completed-sync"))
 	}
 }
