@@ -506,7 +506,9 @@ func (tm *TaskManager) resume(ctx context.Context, record store.TaskRecord, step
 //     This only turns away obviously stale calls early; the authority is step 5.
 //  2. Pre-resume extensions (authz, validation) run on deep copies. The SYNC ones (the default
 //     here) run inline and can reject the call; they must have no side effects. Any declared ASYNC
-//     are then handed to the Dispatcher and cannot reject it. A TaskManager built
+//     are then handed to the Dispatcher and cannot reject it. They are dispatched before steps 3
+//     to 5 can still reject the call, so they must have no side effects that assume it succeeded.
+//     A TaskManager built
 //     WithRequiredPreResumeExtensions first refuses, with ErrStepNotGuarded, a step whose template
 //     does not declare every required one as SYNC.
 //  3. The step's plugin, when it implements plugins.Resumer, gets copies of the record and the

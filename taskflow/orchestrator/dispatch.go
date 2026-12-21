@@ -90,8 +90,11 @@ func (s phaseSpec) split(phase types.ExecutionPhase, cfgs []types.ExtensionConfi
 //
 // The SYNC extensions run first, inline, and the ASYNC ones are handed to the Dispatcher only once
 // they have all finished. In a phase that can refuse, a SYNC failure returns before anything is
-// dispatched, so nothing is announced for a refused call. In one that cannot, the failure is
-// logged and the ASYNC ones are still dispatched: the change they report has happened.
+// dispatched, so no ASYNC extension runs for a call a SYNC extension refused. But fire returns
+// before the caller has made its change, so the caller can still reject the call afterwards (the
+// workflow finds the step stale, say), and the ASYNC ones have by then been dispatched for a call
+// that never took effect. In one that cannot, the failure is logged and the ASYNC ones are still
+// dispatched: the change they report has happened.
 //
 // Each group gets its own deep copies of record and payload, so no extension can change what the
 // caller persists or sends to the workflow, a SYNC extension's changes never reach an ASYNC one,

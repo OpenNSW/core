@@ -122,7 +122,7 @@ Each entry names a registered extension (`id`), the lifecycle point it runs at (
 | `mode`       | no       | `SYNC` (the call waits) or `ASYNC` (handed off; the call does not wait). Defaults to `SYNC` for `PRE_RESUME` and `ASYNC` for `POST_RESUME`. Upper case only. |
 | `properties` | no       | Free-form JSON owned by the extension. |
 
-Leave `mode` out unless you mean to change how an extension runs: an authorization extension must stay `SYNC`. What each combination does is in the integration guide's [How extensions run](integration-guide.md#how-extensions-run).
+Leave `mode` out unless you mean to change how an extension runs: an authorization extension must stay `SYNC`. A `PRE_RESUME` extension set to `ASYNC` runs before the call is accepted, so it also runs for calls that are then rejected, and on every draft save. It must have no side effects that assume the call succeeded; to react to a submission, declare it in `POST_RESUME`. What each combination does is in the integration guide's [How extensions run](integration-guide.md#how-extensions-run).
 
 **Example** (`demo/templates/subtask_demo_generic_user_input.json`):
 
