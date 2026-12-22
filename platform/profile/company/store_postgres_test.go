@@ -42,8 +42,7 @@ var (
 	selectByIDSQL       = exactly(`SELECT id, name, ou_handle, roles, data, created_at, updated_at FROM company_records WHERE id = $1`)
 	selectByOUHandleSQL = exactly(`SELECT id, name, ou_handle, roles, data, created_at, updated_at FROM company_records WHERE ou_handle = $1`)
 	mergeDataSQL        = exactly(`UPDATE company_records SET data = data || $1::jsonb, updated_at = now() WHERE id = $2`)
-	replaceDataSQL      = exactly(`UPDATE company_records SET data = $1::jsonb, updated_at = now() WHERE id = $2`)
-	insertSQL           = exactly(`INSERT INTO company_records (id, name, ou_handle, roles, data, created_at, updated_at) VALUES ($1, $2, $3, $4, $5::jsonb, now(), now()) RETURNING created_at, updated_at`)
+	insertSQL           = exactly(`INSERT INTO company_records (id, name, ou_handle, roles, data, created_at, updated_at) VALUES ($1, $2, $3, $4, $5::jsonb, now(), now()) ON CONFLICT DO NOTHING RETURNING created_at, updated_at`)
 	upsertSQL           = exactly(`INSERT INTO company_records (id, name, ou_handle, roles, data, created_at, updated_at) VALUES ($1, $2, $3, $4, $5::jsonb, now(), now()) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, ou_handle = EXCLUDED.ou_handle, roles = EXCLUDED.roles, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at RETURNING created_at, updated_at`)
 )
 
@@ -275,7 +274,7 @@ func TestPostgresStore_List_Errors(t *testing.T) {
 	}
 }
 
-// --- MergeData, ReplaceData and UpdateFields ---
+// --- MergeData and UpdateFields ---
 
 func TestPostgresStore_Updates(t *testing.T) {
 	name, handle := "NEW NAME", "new-ou"
@@ -288,9 +287,6 @@ func TestPostgresStore_Updates(t *testing.T) {
 	}{
 		{name: "merge data", query: mergeDataSQL, args: []any{`{"k":"v"}`, "co-1"}, run: func(s *postgresStore) error {
 			return s.MergeData(context.Background(), "co-1", []byte(`{"k":"v"}`))
-		}},
-		{name: "replace data", query: replaceDataSQL, args: []any{`{"k":"v"}`, "co-1"}, run: func(s *postgresStore) error {
-			return s.ReplaceData(context.Background(), "co-1", []byte(`{"k":"v"}`))
 		}},
 		{
 			name:  "update every field",
@@ -442,9 +438,10 @@ func TestPostgresStore_Upsert_OUHandleConflict(t *testing.T) {
 	expectMet(t, mock)
 }
 
-func TestPostgresStore_Insert_UniqueViolationIsCompanyConflict(t *testing.T) {
+func TestPostgresStore_Insert_NoRowIsCompanyConflict(t *testing.T) {
 	st, mock := setupPostgresStore(t)
-	mock.ExpectQuery(insertSQL).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).WillReturnError(uniqueViolationErr())
+	mock.ExpectQuery(insertSQL).WithArgs("co-1", "ACME", "acme", "{role-a}", `{"k":"v"}`).
+		WillReturnRows(sqlmock.NewRows([]string{"created_at", "updated_at"}))
 
 	err := st.Insert(context.Background(), newRecord())
 	if !errors.Is(err, ErrCompanyConflict) || errors.Is(err, ErrOUHandleConflict) {

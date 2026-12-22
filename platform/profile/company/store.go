@@ -23,10 +23,6 @@ type store interface {
 	// company with id.
 	MergeData(ctx context.Context, id string, data []byte) error
 
-	// ReplaceData replaces the company's data with data and sets its UpdatedAt. It returns
-	// ErrCompanyNotFound when there is no company with id.
-	ReplaceData(ctx context.Context, id string, data []byte) error
-
 	// UpdateFields sets the fields that are non-nil and the company's UpdatedAt, in one
 	// statement. It returns ErrCompanyNotFound when there is no company with id, and
 	// ErrOUHandleConflict when another company has the OU handle.

@@ -354,7 +354,11 @@ func Build(ctx context.Context, cfg *Config, opts ...Option) (app *App, err erro
 		files:         fileHandler,
 	}
 	if o.mountCompanyRoutes {
-		handlers.company = company.NewHandler(companyService, auditor, cfg.Server.MaxRequestBytes)
+		handlers.company = company.NewHandler(companyService)
+	}
+	if o.mountCompanyWrites {
+		handlers.companyWrite = company.NewHandler(companyService,
+			company.WithAuditor(auditor), company.WithMaxRequestBytes(cfg.Server.MaxRequestBytes))
 	}
 	if o.mountPaymentRoutes && paymentService != nil {
 		handlers.payment = payment.NewHTTPHandler(paymentService)

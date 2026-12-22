@@ -30,6 +30,7 @@ type buildOptions struct {
 	paymentGateways       map[string]payment.Factory
 	mountPaymentRoutes    bool
 	mountCompanyRoutes    bool
+	mountCompanyWrites    bool
 	mountCaseRoutes       bool
 	mountClientFlowRoutes bool
 	clientFlowVarNames    caseflow.VarNames
@@ -104,12 +105,19 @@ func WithPaymentRoutes() Option {
 	}
 }
 
-// WithCompanyRoutes mounts the company lookup route (GET /api/v1/companies) and the admin's
-// company create and update routes (POST /api/v1/admin/companies and
-// PATCH /api/v1/admin/companies/{id}).
+// WithCompanyRoutes mounts the company lookup route (GET /api/v1/companies).
 func WithCompanyRoutes() Option {
 	return func(o *buildOptions) {
 		o.mountCompanyRoutes = true
+	}
+}
+
+// WithCompanyWriteRoutes mounts the company create and update routes
+// (POST /api/v1/companies and PATCH /api/v1/companies/{id}). A deployment with its own
+// rules for these leaves this option out and mounts its own routes through WithRoutes.
+func WithCompanyWriteRoutes() Option {
+	return func(o *buildOptions) {
+		o.mountCompanyWrites = true
 	}
 }
 

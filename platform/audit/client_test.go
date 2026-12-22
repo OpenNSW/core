@@ -60,14 +60,6 @@ func TestClient_Audit_Member(t *testing.T) {
 	}
 }
 
-func TestCompanyEvent(t *testing.T) {
-	e := CompanyEvent(ActionUpdate, "co-1", true, map[string]any{"k": "v"})
-	if e.EventType != EventCompany || e.TargetType != TargetCompany || e.Action != ActionUpdate ||
-		e.TargetID != "co-1" || !e.Failure || e.Metadata["k"] != "v" {
-		t.Fatalf("unexpected event: %+v", e)
-	}
-}
-
 func TestClient_Audit_FailureAndService(t *testing.T) {
 	client, sink := NewWithCapture()
 

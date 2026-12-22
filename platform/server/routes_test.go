@@ -175,6 +175,7 @@ func TestMountSharedRoutes_OptionalAndConditionalRoutes(t *testing.T) {
 			profile:       &profile.Handler{},
 			files:         nswstorage.NewFileHandler(nil, stubFileRefs{}, nswstorage.WithMachineUploads(stubMachineUploader{})),
 			company:       &company.Handler{},
+			companyWrite:  &company.Handler{},
 			payment:       &payment.HTTPHandler{},
 		}, recordingAuth(&scope, &sawTask), sc)
 
@@ -188,8 +189,8 @@ func TestMountSharedRoutes_OptionalAndConditionalRoutes(t *testing.T) {
 			{http.MethodGet, "/api/v1/users/me", sc.ProfileRead},
 			{http.MethodPost, "/api/v1/internal/storage", sc.StorageInternalWrite},
 			{http.MethodGet, "/api/v1/companies", sc.CompanyRead},
-			{http.MethodPost, "/api/v1/admin/companies", sc.CompanyAdminWrite},
-			{http.MethodPatch, "/api/v1/admin/companies/c1", sc.CompanyAdminWrite},
+			{http.MethodPost, "/api/v1/companies", sc.CompanyWrite},
+			{http.MethodPatch, "/api/v1/companies/c1", sc.CompanyWrite},
 			{http.MethodPost, "/api/v1/payments/gw/webhook", sc.PaymentWebhookProcess},
 			{http.MethodPost, "/api/v1/payments/gw/validate", sc.PaymentWebhookValidate},
 		}
@@ -218,14 +219,39 @@ func TestMountSharedRoutes_OptionalAndConditionalRoutes(t *testing.T) {
 		for _, tc := range []struct{ method, path string }{
 			{http.MethodPost, "/api/v1/internal/storage"},
 			{http.MethodGet, "/api/v1/companies"},
-			{http.MethodPost, "/api/v1/admin/companies"},
-			{http.MethodPatch, "/api/v1/admin/companies/c1"},
+			{http.MethodPost, "/api/v1/companies"},
+			{http.MethodPatch, "/api/v1/companies/c1"},
 			{http.MethodPost, "/api/v1/payments/gw/webhook"},
 		} {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
 			if rec.Code != http.StatusNotFound {
 				t.Errorf("%s %s => status=%d, want 404 when disabled", tc.method, tc.path, rec.Code)
+			}
+		}
+	})
+
+	t.Run("mounts company lookup without writes", func(t *testing.T) {
+		var scope string
+		var sawTask bool
+		mux := http.NewServeMux()
+		mountSharedRoutes(mux, sharedHandlers{
+			task:          &tasks.HTTPHandler{},
+			workflowAdmin: &workflowadmin.Handler{},
+			staticData:    &staticdata.Handler{},
+			profile:       &profile.Handler{},
+			files:         nswstorage.NewFileHandler(nil, stubFileRefs{}),
+			company:       &company.Handler{},
+		}, recordingAuth(&scope, &sawTask), sc)
+
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodPost, "/api/v1/companies"},
+			{http.MethodPatch, "/api/v1/companies/c1"},
+		} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+			if rec.Code == http.StatusTeapot {
+				t.Errorf("%s %s reached a handler, want it unmounted", tc.method, tc.path)
 			}
 		}
 	})

@@ -41,17 +41,13 @@ func (r Roles) MarshalJSON() ([]byte, error) {
 }
 
 // normalizeRoles returns roles with each role trimmed and duplicates dropped, in their first
-// order, and never nil. It refuses a blank role with ErrBlankRole, and one holding a NUL
-// character or invalid UTF-8 with ErrInvalidCompanyData.
+// order, and never nil. It refuses a blank role.
 func normalizeRoles(roles []string) (Roles, error) {
 	out := make(Roles, 0, len(roles))
 	for _, role := range roles {
 		role = strings.TrimSpace(role)
 		if role == "" {
 			return nil, ErrBlankRole
-		}
-		if err := checkStorable("role", role); err != nil {
-			return nil, err
 		}
 		if !slices.Contains(out, role) {
 			out = append(out, role)

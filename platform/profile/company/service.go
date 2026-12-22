@@ -45,8 +45,9 @@ type Service interface {
 	UpdateCompanyFields(ctx context.Context, id string, fields CompanyFieldsUpdate) error
 
 	// ReplaceCompanyData replaces the company's entire Data field with the given JSON document.
-	// Unlike UpdateCompany, this is not a merge: keys absent from data are removed. data must be
-	// a valid JSON object. Returns ErrCompanyNotFound if the company does not exist.
+	// Unlike UpdateCompany, this is not a merge: keys absent from data are removed. Empty data
+	// is {}. Returns ErrInvalidCompanyData for data that is not a JSON object, and
+	// ErrCompanyNotFound if the company does not exist.
 	ReplaceCompanyData(ctx context.Context, id string, data json.RawMessage) error
 
 	// UpsertCompany creates the company record if its ID does not exist, or replaces Name,
@@ -155,10 +156,10 @@ func (s *service) UpdateCompanyFields(ctx context.Context, id string, fields Com
 		return ErrInvalidCompanyID
 	}
 	var err error
-	if fields.Name, err = trimmedField(fields.Name, "name", maxNameLength); err != nil {
+	if fields.Name, err = trimmedField(fields.Name, "name"); err != nil {
 		return err
 	}
-	if fields.OUHandle, err = trimmedField(fields.OUHandle, "ou_handle", maxOUHandleLength); err != nil {
+	if fields.OUHandle, err = trimmedField(fields.OUHandle, "ou_handle"); err != nil {
 		return err
 	}
 	if fields.Data != nil {
@@ -180,9 +181,9 @@ func (s *service) UpdateCompanyFields(ctx context.Context, id string, fields Com
 	return logWrite(s.store.UpdateFields(ctx, id, fields), "failed to update company fields", id)
 }
 
-// trimmedField returns value trimmed, or nil when value is nil. It refuses, with
-// ErrInvalidCompanyData naming the field, a value that is blank or that checkText refuses.
-func trimmedField(value *string, name string, maxLen int) (*string, error) {
+// trimmedField returns value trimmed, or nil when value is nil. It refuses a blank value with
+// ErrInvalidCompanyData naming the field.
+func trimmedField(value *string, name string) (*string, error) {
 	if value == nil {
 		return nil, nil
 	}
@@ -190,23 +191,14 @@ func trimmedField(value *string, name string, maxLen int) (*string, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("%w: %s cannot be empty", ErrInvalidCompanyData, name)
 	}
-	if err := checkText(name, trimmed, maxLen); err != nil {
-		return nil, err
-	}
 	return &trimmed, nil
 }
 
 func (s *service) ReplaceCompanyData(ctx context.Context, id string, data json.RawMessage) error {
-	if id == "" {
-		return ErrInvalidCompanyID
-	}
 	if len(data) == 0 {
 		data = json.RawMessage("{}")
 	}
-	if checkData(data) != nil {
-		return fmt.Errorf("company data must be a valid JSON object")
-	}
-	return logWrite(s.store.ReplaceData(ctx, id, data), "failed to replace company data", id)
+	return s.UpdateCompanyFields(ctx, id, CompanyFieldsUpdate{Data: data})
 }
 
 func (s *service) Health(ctx context.Context) error {
@@ -217,13 +209,14 @@ func (s *service) Health(ctx context.Context) error {
 	return nil
 }
 
-// prepareWrite validates record for an insert or upsert and fills its defaults: ID and Name
-// are trimmed, OUHandle is the ID when empty, Data is {} when empty, and Roles are normalized.
+// prepareWrite validates record for an insert or upsert and fills its defaults: ID, Name and
+// OUHandle are trimmed, OUHandle is the ID when empty, Data is {} when empty, and Roles are normalized.
 // It returns ErrInvalidCompanyID for an empty ID, and ErrInvalidCompanyData for an empty name
 // or data that is not a JSON object.
 func prepareWrite(record *Record) error {
 	record.ID = strings.TrimSpace(record.ID)
 	record.Name = strings.TrimSpace(record.Name)
+	record.OUHandle = strings.TrimSpace(record.OUHandle)
 	if record.ID == "" {
 		return ErrInvalidCompanyID
 	}
@@ -236,15 +229,8 @@ func prepareWrite(record *Record) error {
 	if len(record.Data) == 0 {
 		record.Data = json.RawMessage("{}")
 	}
-	for _, err := range []error{
-		checkText("id", record.ID, maxIDLength),
-		checkText("name", record.Name, maxNameLength),
-		checkText("ou_handle", record.OUHandle, maxOUHandleLength),
-		checkData(record.Data),
-	} {
-		if err != nil {
-			return err
-		}
+	if err := checkData(record.Data); err != nil {
+		return err
 	}
 	roles, err := normalizeRoles(record.Roles)
 	if err != nil {

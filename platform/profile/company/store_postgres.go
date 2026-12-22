@@ -147,12 +147,6 @@ func (s *postgresStore) MergeData(ctx context.Context, id string, data []byte) e
 		`UPDATE company_records SET data = data || $1::jsonb, updated_at = now() WHERE id = $2`, string(data), id)
 }
 
-// ReplaceData replaces the company's data, or returns ErrCompanyNotFound.
-func (s *postgresStore) ReplaceData(ctx context.Context, id string, data []byte) error {
-	return s.exec(ctx, "failed to replace company data",
-		`UPDATE company_records SET data = $1::jsonb, updated_at = now() WHERE id = $2`, string(data), id)
-}
-
 // UpdateFields sets the fields that are non-nil, or returns ErrCompanyNotFound, or
 // ErrOUHandleConflict when another company has the OU handle.
 func (s *postgresStore) UpdateFields(ctx context.Context, id string, fields CompanyFieldsUpdate) error {
@@ -226,12 +220,13 @@ const returningTimes = `
 RETURNING created_at, updated_at`
 
 // Insert adds record and sets its timestamps from the row. It returns ErrCompanyConflict when
-// another company has the ID or OU handle.
+// another company has the ID or OU handle, which inserts no row.
 func (s *postgresStore) Insert(ctx context.Context, record *Record) error {
-	if err := s.write(ctx, insertCompany+returningTimes, record); err != nil {
-		if isUniqueViolation(err) {
-			return ErrCompanyConflict
-		}
+	err := s.write(ctx, insertCompany+"\nON CONFLICT DO NOTHING"+returningTimes, record)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCompanyConflict
+	}
+	if err != nil {
 		return fmt.Errorf("database insert failed: %w", err)
 	}
 	return nil

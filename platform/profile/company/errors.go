@@ -13,8 +13,8 @@ var ErrInvalidCompanyID = errors.New("invalid company ID")
 // already has.
 var ErrCompanyConflict = errors.New("company with this id or ou_handle already exists")
 
-// ErrInvalidCompanyData is returned when a company to write has no name, a field longer than its
-// column holds or holding a NUL character or invalid UTF-8, or data that is not a JSON object.
+// ErrInvalidCompanyData is returned when a company to write has a blank name or OU handle, or
+// data that is not a JSON object.
 var ErrInvalidCompanyData = errors.New("invalid company data")
 
 // ErrOUHandleConflict is returned when a company's OUHandle would be one another company
