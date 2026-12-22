@@ -41,6 +41,12 @@ func (l *loadable) Parse(raw []byte) error {
 			return fmt.Errorf("step template %q: draft needs an output_namespace", t.ID)
 		}
 	}
+	for _, ext := range t.Extensions {
+		// Caught here, at load, so a typo fails the deployment instead of a user's submission.
+		if !ext.Mode.Valid() {
+			return fmt.Errorf("step template %q: extension %q: unknown mode %q (want %q or %q)", t.ID, ext.ID, ext.Mode, types.ModeSync, types.ModeAsync)
+		}
+	}
 	l.StepTemplate = t
 	return nil
 }

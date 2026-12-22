@@ -32,9 +32,11 @@ var ErrDraftNotEnabled = errors.New("step does not accept drafts")
 //  1. Pre-check, from the task row: stepID is the active step, and the step is showing (its state
 //     is none of STARTING_STEP, ADVANCING, COMPLETED, CANCELLED, ON_HOLD).
 //  2. Pre-resume extensions (authz) run on deep copies, with the step's draft command as
-//     CommandVar, whatever the payload carried. Post-resume extensions never run for a draft. A
+//     CommandVar, whatever the payload carried. The SYNC ones (the default) can reject the call;
+//     any ASYNC ones are dispatched before step 3, which can still fail, so they must have no side
+//     effects that assume the draft was saved. Post-resume extensions never run for a draft. A
 //     TaskManager built WithRequiredPreResumeExtensions first refuses, with ErrStepNotGuarded, a
-//     step whose template does not declare every required one.
+//     step whose template does not declare every required one as SYNC.
 //  3. The payload, without system keys, replaces the step's OutputNamespace slot of the task data,
 //     and nothing else. The namespace comes from the step template, never from the caller, so a
 //     draft cannot write over another step's data or internal keys.
@@ -88,8 +90,7 @@ func (tm *TaskManager) SaveDraft(ctx context.Context, taskID, stepID string, pay
 		extPayload = make(map[string]any)
 	}
 	extPayload[CommandVar] = stepTemplate.Draft.Command
-	preResumeRecord := record.DeepCopy()
-	if err := tm.runExtensions(ctx, &preResumeRecord, types.PhasePreResume, stepTemplate.Extensions, extPayload, true); err != nil {
+	if err := tm.fire(ctx, types.PhasePreResume, record, extPayload, stepTemplate.Extensions); err != nil {
 		return err
 	}
 
