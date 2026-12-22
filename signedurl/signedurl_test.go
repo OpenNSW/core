@@ -277,8 +277,10 @@ func TestSign_RefusesBadRequests(t *testing.T) {
 		})
 	}
 
-	t.Run("a ttl that is not positive", func(t *testing.T) {
-		for _, ttl := range []time.Duration{0, -time.Minute} {
+	t.Run("a ttl under one second", func(t *testing.T) {
+		// exp has one-second precision: 500ms would be stored as an expiry
+		// that has already passed.
+		for _, ttl := range []time.Duration{0, -time.Minute, 500 * time.Millisecond, time.Second - 1} {
 			_, err := s.Sign(vectorRequest(), ttl)
 			assert.Error(t, err)
 		}
@@ -343,6 +345,8 @@ func TestNew(t *testing.T) {
 	require.Error(t, err)
 	_, err = New("action", nil, nil)
 	require.Error(t, err)
+	_, err = New("action", &Keyset{}, nil)
+	require.Error(t, err, "a Keyset not made by NewKeyset has no private key")
 
 	s, err := New("action", keys, nil)
 	require.NoError(t, err)
@@ -350,6 +354,16 @@ func TestNew(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.Verify("POST", mustParse(t, href), vectorSubject)
 	require.NoError(t, err, "a nil clock means time.Now")
+
+	// The shortest ttl Sign accepts must still verify when checked right away,
+	// even when the clock sits just before a whole second.
+	late := time.Unix(vectorExpires, 999_000_000)
+	s, err = New("action", keys, func() time.Time { return late })
+	require.NoError(t, err)
+	href, err = s.Sign(vectorRequest(), time.Second)
+	require.NoError(t, err)
+	_, err = s.Verify("POST", mustParse(t, href), vectorSubject)
+	require.NoError(t, err, "a one-second link is valid when issued")
 }
 
 func TestErrorsAreDistinct(t *testing.T) {

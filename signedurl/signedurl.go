@@ -150,8 +150,9 @@ func New(purpose string, keys *Keyset, now func() time.Time) (*Signer, error) {
 	if purpose == "" || strings.Contains(purpose, separator) {
 		return nil, errors.New("signedurl: purpose must be non-empty and contain no NUL byte")
 	}
-	if keys == nil {
-		return nil, errors.New("signedurl: keyset is required")
+	// A zero Keyset has no private key, and signing with it would panic.
+	if keys == nil || len(keys.private) != ed25519.PrivateKeySize || len(keys.public) == 0 {
+		return nil, errors.New("signedurl: keyset is required and must come from NewKeyset")
 	}
 	if now == nil {
 		now = time.Now
@@ -162,8 +163,10 @@ func New(purpose string, keys *Keyset, now func() time.Time) (*Signer, error) {
 // Sign returns the link for req, valid for ttl: the path, then req.Query
 // followed by exp, kid and sig.
 func (s *Signer) Sign(req Request, ttl time.Duration) (string, error) {
-	if ttl <= 0 {
-		return "", errors.New("signedurl: ttl must be positive")
+	// exp is whole seconds, so a shorter ttl would be cut to an expiry that
+	// has already passed.
+	if ttl < time.Second {
+		return "", errors.New("signedurl: ttl must be at least one second")
 	}
 	if !methodPattern.MatchString(req.Method) {
 		return "", fmt.Errorf("signedurl: method %q must be an upper-case HTTP method", req.Method)

@@ -82,7 +82,7 @@ one purpose is never accepted for another under the same keys.
 - `Sign` refuses a path that is not absolute and escaped, has a query or fragment, or has a `.` or `..` segment
   (browsers resolve those before sending, so the link could never verify). A `{` or `}` is not escaped, so a path
   with an unfilled `{placeholder}` is refused too. It refuses query parameters named `exp`,
-  `kid` or `sig`, an empty subject and a `ttl` that is not positive.
+  `kid` or `sig`, an empty subject and a `ttl` under one second (`exp` is whole seconds).
 - `Verify` requires `exp`, `kid` and `sig` exactly once each. It checks the signature before the expiry, so
   `ErrExpired` is returned only for a link that was genuinely signed for this request and subject.
 - A link is accepted while the clock is before `exp`.
