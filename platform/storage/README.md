@@ -76,7 +76,7 @@ a 413.
 | `uploadTypeExtensions` | The extensions a file of each type may end in, in order of preference. A name ending in another is refused with 400; a name with none gets the first |
 | `inlineTypes` | Types a download opens in the browser; everything else is saved |
 | `maxUploadBytes` | The largest upload accepted, in bytes |
-| `proxy` | Proxy mode: the owning `service` (its ID in the `remote` services registry), its `uploadPath`, `internalUploadPath`, `downloadPath` and `deletePath` (the last two contain `{key}`), and the `allowedUploadTypes` this deployment's users may send |
+| `proxy` | Proxy mode: the owning `service` (its ID in the `remote` services registry), its `uploadPath`, `internalUploadPath` and `downloadPath` (which contains `{key}`), and the `allowedUploadTypes` this deployment's users may send. Its `deletePath`, which contains `{key}`, is optional: without one, `Delete` sends no request and returns `ErrNoDeletePath` |
 | `tokenKeyset` | Required. The keys file tokens are sealed with: comma-separated `kid:key` pairs, newest first |
 | `tokenTTLSeconds` | How long a user's readable token lasts. Defaults to 3600 |
 
