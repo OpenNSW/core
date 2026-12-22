@@ -309,6 +309,19 @@ func newTestRegistry() *artifact.Set {
 			"render_config_id": "test_render_config",
 			"read": {"roles": ["officer"]}
 		}`),
+		// test_template with task-level extensions: one for each task phase and mode.
+		"task_test_template_with_extensions.json": []byte(`{
+			"id": "test_template_with_extensions",
+			"type": "TEST",
+			"workflow_id": "test_workflow_v1",
+			"render_config_id": "test_render_config",
+			"extensions": [
+				{"id": "started-sync", "phase": "TASK_STARTED", "mode": "SYNC"},
+				{"id": "started-async", "phase": "TASK_STARTED"},
+				{"id": "completed-sync", "phase": "TASK_COMPLETED", "mode": "SYNC"},
+				{"id": "completed-async", "phase": "TASK_COMPLETED"}
+			]
+		}`),
 		"wf_test_workflow_v1.json": []byte(`{
 			"id": "test_workflow_v1",
 			"name": "Test Workflow",
@@ -378,6 +391,7 @@ func newTestRegistry() *artifact.Set {
 	}
 	m[artifact.ManifestPath(1)] = []byte(`{"artifacts": [
 			{"id": "test_template", "kind": "task_template", "path": "task_test_template.json"},
+			{"id": "test_template_with_extensions", "kind": "task_template", "path": "task_test_template_with_extensions.json"},
 			{"id": "test_workflow_v1", "kind": "workflow", "path": "wf_test_workflow_v1.json"},
 			{"id": "test_render_config", "kind": "generic_template", "path": "generic_render_config.json"},
 			{"id": "generic_user_input", "kind": "subtask_template", "path": "subtask_generic_user_input.json"},

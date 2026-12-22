@@ -11,15 +11,17 @@ import (
 	"testing"
 
 	"github.com/OpenNSW/core/artifact/adapter/types"
+	"github.com/OpenNSW/core/shared/deepcopy"
 	"github.com/OpenNSW/core/taskflow/extensions"
 	"github.com/OpenNSW/core/taskflow/store"
 )
 
 // seen is what one extension run received.
 type seen struct {
-	inv    extensions.Invocation
-	hasInv bool
-	record store.TaskRecord
+	inv     extensions.Invocation
+	hasInv  bool
+	record  store.TaskRecord
+	payload map[string]any
 }
 
 // recordingExtension records every run and returns err.
@@ -28,9 +30,9 @@ type recordingExtension struct {
 	err  error
 }
 
-func (e *recordingExtension) Execute(ctx context.Context, record *store.TaskRecord, _ map[string]any, _ json.RawMessage) error {
+func (e *recordingExtension) Execute(ctx context.Context, record *store.TaskRecord, payload map[string]any, _ json.RawMessage) error {
 	inv, ok := extensions.InvocationFrom(ctx)
-	e.runs = append(e.runs, seen{inv: inv, hasInv: ok, record: record.DeepCopy()})
+	e.runs = append(e.runs, seen{inv: inv, hasInv: ok, record: record.DeepCopy(), payload: deepcopy.Map(payload)})
 	// Mutations must not reach the row (the read-only contract).
 	if record.Data != nil {
 		record.Data["mutated"] = true
@@ -346,5 +348,52 @@ func TestPhaseSpec_UnknownModeRunsSync(t *testing.T) {
 	}
 	if !declaresSync(cfgs, "x", types.PhasePostResume) {
 		t.Error("declaresSync = false, want true: it must agree with split")
+	}
+}
+
+// phaseSpecs (how a phase runs) and types' phase scopes (which template declares it) are two
+// tables in two packages. A phase in only one of them would either load but never run, or run but
+// never load, so they must list the same phases.
+func TestPhaseSpecs_MatchTypes(t *testing.T) {
+	declared := make(map[types.ExecutionPhase]bool)
+	for _, phase := range types.Phases() {
+		declared[phase] = true
+		if _, ok := phaseSpecs[phase]; !ok {
+			t.Errorf("phase %s can be declared in a template but has no phaseSpec, so fire refuses it", phase)
+		}
+	}
+	for phase := range phaseSpecs {
+		if !declared[phase] {
+			t.Errorf("phase %s has a phaseSpec but no scope in types, so no template can declare it", phase)
+		}
+	}
+}
+
+// A phase that runs after its change cannot refuse the call, whatever the mode, so even a failing
+// SYNC extension in one only logs. The task phases are such phases.
+func TestFire_TaskPhasesCannotRefuse(t *testing.T) {
+	for _, phase := range []types.ExecutionPhase{types.PhaseTaskStarted, types.PhaseTaskCompleted} {
+		t.Run(string(phase), func(t *testing.T) {
+			tm, _, _, _, dispatches := dispatchFixture(t, "generic_user_input")
+			failing := &recordingExtension{err: errors.New("failed")}
+			if err := tm.extensionsRegistry.Register("failing", failing); err != nil {
+				t.Fatal(err)
+			}
+			cfgs := []types.ExtensionConfig{
+				{ID: "failing", Phase: phase, Mode: types.ModeSync},
+				{ID: "unregistered", Phase: phase, Mode: types.ModeSync},
+				{ID: "failing", Phase: phase}, // the default: ASYNC
+			}
+
+			if err := tm.fire(context.Background(), phase, store.TaskRecord{}, nil, cfgs); err != nil {
+				t.Fatalf("fire = %v, want nil: %s cannot refuse", err, phase)
+			}
+			if len(failing.runs) != 2 || *dispatches != 1 {
+				t.Errorf("failing runs = %d, dispatches = %d; want 2 runs (SYNC, then the ASYNC default) and 1 dispatch", len(failing.runs), *dispatches)
+			}
+			if got := failing.runs[0].inv.Phase; got != phase {
+				t.Errorf("invocation phase = %s, want %s", got, phase)
+			}
+		})
 	}
 }

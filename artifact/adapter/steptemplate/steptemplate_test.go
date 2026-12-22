@@ -79,6 +79,10 @@ func TestStepTemplateAdapter(t *testing.T) {
 			{"id": "authz", "phase": "PRE_RESUME", "mode": "BACKGROUND"}]}`,
 		"extension with a lower-case mode": `{"id": "test_step", "task_type": "USER_INPUT", "extensions": [
 			{"id": "authz", "phase": "PRE_RESUME", "mode": "sync"}]}`,
+		"extension with a task phase": `{"id": "test_step", "task_type": "USER_INPUT", "extensions": [
+			{"id": "audit", "phase": "TASK_STARTED"}]}`,
+		"extension with an unknown phase": `{"id": "test_step", "task_type": "USER_INPUT", "extensions": [
+			{"id": "authz", "phase": "PRE_RESUM"}]}`,
 	} {
 		t.Run("Load rejects a "+name, func(t *testing.T) {
 			reg := artifact.NewRegistry(testutil.MemLoader{"subtask_v1.json": []byte(raw)})

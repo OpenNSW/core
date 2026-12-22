@@ -53,10 +53,16 @@ type phaseSpec struct {
 	canRefuse bool
 }
 
-// phaseSpecs lists every phase fire accepts. A new phase is one entry here.
+// phaseSpecs lists every phase fire accepts. A new phase is one entry here and one in types'
+// phase scopes, which say which template declares it; TestPhaseSpecs_MatchTypes checks the two
+// list the same phases.
 var phaseSpecs = map[types.ExecutionPhase]phaseSpec{
 	types.PhasePreResume:  {defaultMode: types.ModeSync, canRefuse: true},
 	types.PhasePostResume: {defaultMode: types.ModeAsync, canRefuse: false},
+	// The task phases run after their change (the row is created or marked completed), so
+	// nothing can be refused.
+	types.PhaseTaskStarted:   {defaultMode: types.ModeAsync, canRefuse: false},
+	types.PhaseTaskCompleted: {defaultMode: types.ModeAsync, canRefuse: false},
 }
 
 // effectiveMode is cfg's mode, or the phase's default when cfg sets none.

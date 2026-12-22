@@ -34,6 +34,9 @@ func (l *loadable) Parse(raw []byte) error {
 			return fmt.Errorf("task template %q: read.roles has an empty or null role", t.ID)
 		}
 	}
+	if err := types.ValidateExtensions(t.Extensions, types.ScopeTask); err != nil {
+		return fmt.Errorf("task template %q: %w", t.ID, err)
+	}
 	l.TaskTemplate = t
 	return nil
 }

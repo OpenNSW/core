@@ -31,6 +31,7 @@ type TaskTemplate struct {
     RenderConfigID string `json:"render_config_id"`
     Claimable      bool       `json:"claimable"`
     Read           ReadPolicy `json:"read"` // Roles []string `json:"roles"`
+    Extensions     []ExtensionConfig `json:"extensions,omitempty"`
 }
 ```
 
@@ -41,6 +42,7 @@ type TaskTemplate struct {
 | `workflow_id`      | yes      | Resolves to an `engine.WorkflowDefinition` — the child workflow this task runs.                                                |
 | `render_config_id` | yes      | Resolves to a render config (raw JSON, read on each render).                                                                       |
 | `claimable`        | no       | `true` says the task can be claimed, so the others see who is working it. Omitted or `false`: the task has no claims. Must be a boolean. Taskflow does not enforce it: the host offers claims, and calls `ClaimTask`, only for a claimable task. |
+| `extensions`       | no       | Extensions to run when the task starts or completes: `{"id", "phase", "mode", "properties"}` each, in a task phase (`TASK_STARTED` or `TASK_COMPLETED`; see [Extensions](#extensions)). A step phase, an unknown phase or an invalid `mode` fails the template's load. |
 | `read.roles`       | no       | The roles that may read the task, in precedence order: a caller holding several reads it as the first one listed. Opaque to taskflow, which does not enforce them; the host decides which roles a caller holds. Empty: the host decides alone. A null or empty role is refused. |
 
 **Example** (`demo/templates/task_phyto_application_task.json`):
@@ -85,7 +87,7 @@ type StepTemplate struct {
 | `task_type`         | yes                     | **Plugin lookup key.** Must match the string used in `pluginsReg.Register(taskType, plugin)`.                                                                                                         |
 | `plugin_properties` | varies                  | Free-form JSON passed verbatim to the plugin's `Execute`. Shape is owned by the plugin.                                                                                                               |
 | `output_namespace`  | for submission steps | Top-level slot in `TaskRecord.Data` where `CompleteTaskStep` payloads are written. Required for any step that accepts an external submission. Without it, submitted payloads are dropped (logged). |
-| `extensions`        | no                      | Extensions to run when the step is submitted or a draft is saved: `{"id", "phase", "mode", "properties"}` each (see [Extensions](#extensions)). A `mode` other than `SYNC` or `ASYNC` fails the template's load. |
+| `extensions`        | no                      | Extensions to run when the step is submitted or a draft is saved: `{"id", "phase", "mode", "properties"}` each, in a step phase (`PRE_RESUME` or `POST_RESUME`; see [Extensions](#extensions)). A task phase, an unknown phase or a `mode` other than `SYNC` or `ASYNC` fails the template's load. |
 | `draft`             | no                      | `{"command": "save_as_draft"}` lets `SaveDraft` store partial input for the step without completing it (see below). Needs `output_namespace`; the template fails to load otherwise. |
 
 ### Drafts
@@ -106,7 +108,7 @@ A step with `draft` accepts `SaveDraft(ctx, taskID, stepID, payload)`. The paylo
 
 ### Extensions
 
-Each entry names a registered extension (`id`), the lifecycle point it runs at (`phase`), how it runs (`mode`), and its own configuration (`properties`, passed verbatim):
+Step templates and task templates both declare extensions. Each entry names a registered extension (`id`), the lifecycle point it runs at (`phase`), how it runs (`mode`), and its own configuration (`properties`, passed verbatim):
 
 ```json
 "extensions": [
@@ -115,12 +117,30 @@ Each entry names a registered extension (`id`), the lifecycle point it runs at (
 ]
 ```
 
+A task template declares the task phases the same way:
+
+```json
+"extensions": [
+  { "id": "audit", "phase": "TASK_COMPLETED", "mode": "SYNC" },
+  { "id": "notify-agent", "phase": "TASK_STARTED" }
+]
+```
+
 | Field        | Required | Values |
 |--------------|----------|--------|
 | `id`         | yes      | The id the extension is registered under in the extensions registry. |
-| `phase`      | yes      | `PRE_RESUME` (before the step resumes; can refuse the call) or `POST_RESUME` (after the submission is accepted). |
-| `mode`       | no       | `SYNC` (the call waits) or `ASYNC` (handed off; the call does not wait). Defaults to `SYNC` for `PRE_RESUME` and `ASYNC` for `POST_RESUME`. Upper case only. |
+| `phase`      | yes      | One of the phases below. It must belong on the kind of template that declares it. |
+| `mode`       | no       | `SYNC` (the call waits) or `ASYNC` (handed off; the call does not wait). Defaults to the phase's default below. Upper case only. |
 | `properties` | no       | Free-form JSON owned by the extension. |
+
+| Phase            | Declared on   | Runs                                                                 | Default mode | Can refuse |
+|------------------|---------------|----------------------------------------------------------------------|--------------|------------|
+| `PRE_RESUME`     | step template | before the step resumes, on a submission or a draft save              | `SYNC`       | yes, when `SYNC` |
+| `POST_RESUME`    | step template | after the submission is accepted                                      | `ASYNC`      | no         |
+| `TASK_STARTED`   | task template | once the task's workflow has started; the payload is the task's inputs | `ASYNC`      | no         |
+| `TASK_COMPLETED` | task template | once the task is marked completed, before the parent step is woken; the payload is the workflow's final variables | `ASYNC` | no |
+
+A template that declares an unknown phase, or a phase of the other kind of template, fails to load. Phases are upper case only.
 
 Leave `mode` out unless you mean to change how an extension runs: an authorization extension must stay `SYNC`. A `PRE_RESUME` extension set to `ASYNC` runs before the call is accepted, so it also runs for calls that are then rejected, and on every draft save. It must have no side effects that assume the call succeeded; to react to a submission, declare it in `POST_RESUME`. What each combination does is in the integration guide's [How extensions run](integration-guide.md#how-extensions-run).
 

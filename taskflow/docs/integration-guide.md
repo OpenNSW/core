@@ -315,7 +315,8 @@ func (tm *TaskManager) StartTask(ctx context.Context, payload engine.TaskPayload
     // 4. Build the initial Data map from payload.Inputs (setNestedKey for dotted keys)
     // 5. Persist TaskRecord (state=STARTING, parent coords, render config id)
     // 6. Start the child task workflow on the task queue
-    // 7. Return activity.ErrResultPending — the parent's node waits for the task to complete
+    // 7. Fire the task template's TASK_STARTED extensions with payload.Inputs (errors are logged)
+    // 8. Return activity.ErrResultPending — the parent's node waits for the task to complete
 }
 ```
 
@@ -384,9 +385,9 @@ Both methods then refuse, with `ErrStepNotGuarded` and before anything runs or i
 
 ### How extensions run
 
-The step template sets two things for each extension. The extension's code sets neither:
+The template sets two things for each extension. The extension's code sets neither:
 
-- **`phase`**: where in the lifecycle it runs.
+- **`phase`**: where in the lifecycle it runs. A step template declares the step phases (`PRE_RESUME`, `POST_RESUME`); a task template declares the task phases (`TASK_STARTED`, `TASK_COMPLETED`). A phase on the wrong kind of template, or one that doesn't exist, fails the template's load.
 - **`mode`**: whether the call waits for it. `SYNC` runs it inline; `ASYNC` hands it to the `Dispatcher` and the call carries on. Leave it out to use the phase's default.
 
 ```json
@@ -401,17 +402,22 @@ The step template sets two things for each extension. The extension's code sets 
 |---|---|---|---|
 | `PRE_RESUME` | `SYNC` | inline, before the step resumes; an error refuses the call | dispatched before the step resumes; errors are logged |
 | `POST_RESUME` | `ASYNC` | inline, after the submission is accepted; errors are logged | dispatched after the submission is accepted; errors are logged |
+| `TASK_STARTED` | `ASYNC` | inline, once the task's workflow has started; errors are logged | dispatched once the task's workflow has started; errors are logged |
+| `TASK_COMPLETED` | `ASYNC` | inline, once the task is marked completed and before the parent step is woken; errors are logged | dispatched once the task is marked completed, before the parent step is woken; errors are logged |
 
-Only a `SYNC` extension in `PRE_RESUME` can refuse the call. `POST_RESUME` runs after the step has advanced, which cannot be undone. A declared extension that is not registered is treated like one that failed.
+Only a `SYNC` extension in `PRE_RESUME` can refuse the call. Every other phase runs after its change has happened (the step has advanced, the task's workflow has started, the task has completed), which cannot be undone. A declared extension that is not registered is treated like one that failed.
 
-Within a phase the `SYNC` extensions run first, in the order declared, and the `ASYNC` ones are dispatched only once they have all finished. In `PRE_RESUME` a failing `SYNC` extension refuses the call and nothing is dispatched, so no `ASYNC` extension runs for a call a `SYNC` extension refused. In `POST_RESUME` a `SYNC` failure is only logged, and the `ASYNC` ones are still dispatched: the step has advanced either way.
+Within a phase the `SYNC` extensions run first, in the order declared, and the `ASYNC` ones are dispatched only once they have all finished. In `PRE_RESUME` a failing `SYNC` extension refuses the call and nothing is dispatched, so no `ASYNC` extension runs for a call a `SYNC` extension refused. In every other phase a `SYNC` failure is only logged, and the `ASYNC` ones are still dispatched: the change has happened either way.
 
 The `SYNC` extensions of a phase share one deep copy of the record and payload, and the `ASYNC` extensions of that phase share another. Within a group, a later extension sees changes an earlier extension made to that copy. The two groups never see each other's changes, and the caller's record and payload are never changed. This holds for JSON-shaped values (`map[string]any`, `[]any` and scalars), which is what decoding a request body produces; a typed container such as a `[]string` that Go code puts in a payload is shared, not copied. Each extension's context carries an `extensions.Invocation` (read it with `extensions.InvocationFrom(ctx)`) naming the phase it runs in.
 
-`mode` must be `SYNC` or `ASYNC`, in upper case; a step template with any other value fails to load. Before overriding a default:
+`mode` must be `SYNC` or `ASYNC`, in upper case; a template with any other value fails to load. Before overriding a default:
 
 - **`PRE_RESUME` with `ASYNC` does not guard.** Never use it for authorization: a required extension declared `ASYNC` is refused with `ErrStepNotGuarded` (see [Requiring an authorization extension](#requiring-an-authorization-extension)). It is also dispatched before the call is accepted, so it runs for calls that are rejected afterwards: by the plugin's `Resume`, by the workflow (`ErrStaleStep`), or by the draft write. It runs on every draft save too. It must have no side effects that assume the call succeeded: use it to observe attempts (a metric, an attempt log), never to announce a submission. For that, use `POST_RESUME`.
 - **`POST_RESUME` with `SYNC` adds its time to the call.** It runs on the call's context: the request's, which a caller hanging up cancels, unless the step's plugin implements `plugins.Resumer` and resumed the step. Then the call has already moved to a context the caller cannot cancel, bounded by `resumeCompletionTimeout` (30 seconds), which the extension shares with completing the step. Its errors still do not reach the caller.
+- **A task phase with `SYNC` holds up the task.** A `SYNC` `TASK_STARTED` extension delays `StartTask` returning, and a `SYNC` `TASK_COMPLETED` extension delays waking the parent step.
+
+The task phases fire inside Temporal Activities (`StartTask` and `HandleTaskCompletion`), which Temporal retries, so they are at-least-once: an extension in either can run more than once for the same task. `TASK_COMPLETED` fires again whenever waking the parent fails and the completion is retried. Make such an extension safe to repeat, for example by keying what it writes on the task ID.
 
 By default each `ASYNC` run gets its own goroutine, and a process that stops first loses it. To bound concurrency, recover panics, or run `ASYNC` extensions inline in tests, pass your own:
 
@@ -428,6 +434,8 @@ Anything that must happen belongs in a workflow step, not in an extension that c
 ```go
 func (tm *TaskManager) HandleTaskCompletion(ctx context.Context, c engine.WorkflowCompletion) error {
     // 1. CompleteTask(taskID, c.Seq): COMPLETED, guarded so it only matches if no later step exists
+    //    If that marked the row, fire the task template's TASK_COMPLETED extensions with
+    //    c.FinalVariables (errors are logged; a cancelled task fires nothing)
     // 2. Then wake the parent through onTaskCompleted.
     //    engine.ErrActivationNotPending from it means an earlier attempt already woke the parent: success
 }
