@@ -21,7 +21,6 @@ type fakeStore struct {
 	items     []Summary
 	total     int64
 	merged    []byte
-	replaced  []byte
 	fields    *CompanyFieldsUpdate
 	written   *Record
 	calls     int
@@ -62,12 +61,6 @@ func (f *fakeStore) List(_ context.Context, query listQuery) ([]Summary, int64, 
 func (f *fakeStore) MergeData(_ context.Context, _ string, data []byte) error {
 	f.calls++
 	f.merged = data
-	return f.err
-}
-
-func (f *fakeStore) ReplaceData(_ context.Context, _ string, data []byte) error {
-	f.calls++
-	f.replaced = data
 	return f.err
 }
 
@@ -123,6 +116,7 @@ func TestService_InvalidIDNeverReachesTheStore(t *testing.T) {
 	checks["ReplaceCompanyData"] = svc.ReplaceCompanyData(ctx, "", []byte(`{}`))
 	checks["UpsertCompany"] = svc.UpsertCompany(ctx, &Record{Name: "ACME"})
 	checks["CreateCompany"] = svc.CreateCompany(ctx, &Record{Name: "ACME"})
+	checks["CreateCompany blank"] = svc.CreateCompany(ctx, &Record{ID: "  ", Name: "ACME"})
 	for name, err := range checks {
 		if !errors.Is(err, ErrInvalidCompanyID) {
 			t.Errorf("%s: expected ErrInvalidCompanyID, got %v", name, err)
@@ -217,8 +211,11 @@ func TestService_UpdateCompanyFields_Refused(t *testing.T) {
 		fields  CompanyFieldsUpdate
 		wantErr error
 	}{
-		{name: "blank name", fields: CompanyFieldsUpdate{Name: strPtr("  ")}},
-		{name: "blank OU handle", fields: CompanyFieldsUpdate{OUHandle: strPtr(" ")}},
+		{name: "blank name", fields: CompanyFieldsUpdate{Name: strPtr("  ")}, wantErr: ErrInvalidCompanyData},
+		{name: "blank OU handle", fields: CompanyFieldsUpdate{OUHandle: strPtr(" ")}, wantErr: ErrInvalidCompanyData},
+		{name: "array data", fields: CompanyFieldsUpdate{Data: []byte(`[1]`)}, wantErr: ErrInvalidCompanyData},
+		{name: "null data", fields: CompanyFieldsUpdate{Data: []byte(`null`)}, wantErr: ErrInvalidCompanyData},
+		{name: "malformed data", fields: CompanyFieldsUpdate{Data: []byte(`{`)}, wantErr: ErrInvalidCompanyData},
 		{name: "blank role", fields: CompanyFieldsUpdate{Roles: &[]string{"role-a", " "}}, wantErr: ErrBlankRole},
 	}
 	for _, tt := range tests {
@@ -250,6 +247,14 @@ func TestService_UpdateCompanyFields(t *testing.T) {
 	if err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{Roles: &[]string{}}); err != nil || len(*st.fields.Roles) != 0 {
 		t.Errorf("expected roles cleared, got %v, %v", *st.fields.Roles, err)
 	}
+	if err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{Name: strPtr(" ACME "), OUHandle: strPtr(" acme ")}); err != nil ||
+		*st.fields.Name != "ACME" || *st.fields.OUHandle != "acme" {
+		t.Errorf("expected trimmed name and OU handle, got %+v, %v", st.fields, err)
+	}
+	if err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{Data: []byte(`{"k":"v"}`)}); err != nil ||
+		string(st.fields.Data) != `{"k":"v"}` || st.fields.Name != nil {
+		t.Errorf("expected only the data passed on, got %+v, %v", st.fields, err)
+	}
 	st.err = ErrOUHandleConflict
 	if err := svc.UpdateCompanyFields(ctx, "co-1", CompanyFieldsUpdate{OUHandle: strPtr("taken")}); !errors.Is(err, ErrOUHandleConflict) {
 		t.Errorf("expected ErrOUHandleConflict, got %v", err)
@@ -262,18 +267,22 @@ func TestService_ReplaceCompanyData(t *testing.T) {
 	ctx := context.Background()
 
 	for _, bad := range []string{`not json`, `[1]`, `null`} {
-		if err := svc.ReplaceCompanyData(ctx, "co-1", []byte(bad)); err == nil {
-			t.Errorf("expected %s to be refused", bad)
+		if err := svc.ReplaceCompanyData(ctx, "co-1", []byte(bad)); !errors.Is(err, ErrInvalidCompanyData) {
+			t.Errorf("expected %s to be refused with ErrInvalidCompanyData, got %v", bad, err)
 		}
+	}
+	if err := svc.ReplaceCompanyData(ctx, "", []byte(`{}`)); !errors.Is(err, ErrInvalidCompanyID) {
+		t.Errorf("expected ErrInvalidCompanyID for an empty id, got %v", err)
 	}
 	if st.calls != 0 {
 		t.Fatalf("expected refusals before the store, got %d calls", st.calls)
 	}
-	if err := svc.ReplaceCompanyData(ctx, "co-1", nil); err != nil || string(st.replaced) != `{}` {
-		t.Fatalf("expected empty data to write {}, got %s, %v", st.replaced, err)
+	if err := svc.ReplaceCompanyData(ctx, "co-1", nil); err != nil || string(st.fields.Data) != `{}` {
+		t.Fatalf("expected empty data to write {}, got %+v, %v", st.fields, err)
 	}
-	if err := svc.ReplaceCompanyData(ctx, "co-1", []byte(`{"k":"v"}`)); err != nil || string(st.replaced) != `{"k":"v"}` {
-		t.Fatalf("expected the data written, got %s, %v", st.replaced, err)
+	if err := svc.ReplaceCompanyData(ctx, "co-1", []byte(`{"k":"v"}`)); err != nil || string(st.fields.Data) != `{"k":"v"}` ||
+		st.fields.Name != nil || st.fields.OUHandle != nil || st.fields.Roles != nil {
+		t.Fatalf("expected only the data written, got %+v, %v", st.fields, err)
 	}
 	st.err = errStore
 	if err := svc.ReplaceCompanyData(ctx, "co-1", []byte(`{}`)); !errors.Is(err, errStore) {
@@ -281,12 +290,14 @@ func TestService_ReplaceCompanyData(t *testing.T) {
 	}
 }
 
+// serviceWrites are the service's two writes of a whole record.
+var serviceWrites = map[string]func(Service, *Record) error{
+	"create": func(s Service, r *Record) error { return s.CreateCompany(context.Background(), r) },
+	"upsert": func(s Service, r *Record) error { return s.UpsertCompany(context.Background(), r) },
+}
+
 func TestService_Writes(t *testing.T) {
-	writes := map[string]func(Service, *Record) error{
-		"create": func(s Service, r *Record) error { return s.CreateCompany(context.Background(), r) },
-		"upsert": func(s Service, r *Record) error { return s.UpsertCompany(context.Background(), r) },
-	}
-	for name, write := range writes {
+	for name, write := range serviceWrites {
 		t.Run(name+" fills defaults", func(t *testing.T) {
 			st := newFakeStore()
 			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME"}); err != nil {
@@ -306,11 +317,64 @@ func TestService_Writes(t *testing.T) {
 				t.Errorf("expected cleaned-up roles, got %v", st.written.Roles)
 			}
 		})
+	}
+}
+
+func TestService_Writes_Input(t *testing.T) {
+	for name, write := range serviceWrites {
+		t.Run(name+" trims id and name", func(t *testing.T) {
+			st := newFakeStore()
+			if err := write(newService(st), &Record{ID: " co-2 ", Name: " ACME "}); err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+			if got := st.written; got.ID != "co-2" || got.Name != "ACME" || got.OUHandle != "co-2" {
+				t.Errorf("expected trimmed id and name, got %+v", got)
+			}
+		})
+		t.Run(name+" trims OU handle", func(t *testing.T) {
+			st := newFakeStore()
+			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME", OUHandle: " acme "}); err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+			if got := st.written; got.OUHandle != "acme" {
+				t.Errorf("expected a trimmed OU handle, got %q", got.OUHandle)
+			}
+		})
+		t.Run(name+" blank OU handle is the id", func(t *testing.T) {
+			st := newFakeStore()
+			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME", OUHandle: "  "}); err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+			if got := st.written; got.OUHandle != "co-2" {
+				t.Errorf("expected the id as OU handle, got %q", got.OUHandle)
+			}
+		})
+		t.Run(name+" keeps given OU handle and data", func(t *testing.T) {
+			st := newFakeStore()
+			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME", OUHandle: "acme-ou", Data: []byte(`{"k":"v"}`)}); err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+			if got := st.written; got.OUHandle != "acme-ou" || string(got.Data) != `{"k":"v"}` {
+				t.Errorf("expected the given OU handle and data, got %+v", got)
+			}
+		})
+	}
+}
+
+func TestService_Writes_Errors(t *testing.T) {
+	for name, write := range serviceWrites {
 		t.Run(name+" refusals", func(t *testing.T) {
 			st := newFakeStore()
 			svc := newService(st)
-			if err := write(svc, &Record{ID: "co-2"}); err == nil {
-				t.Error("expected a missing name to be refused")
+			for _, blank := range []string{"", "   "} {
+				if err := write(svc, &Record{ID: "co-2", Name: blank}); !errors.Is(err, ErrInvalidCompanyData) {
+					t.Errorf("name %q: expected ErrInvalidCompanyData, got %v", blank, err)
+				}
+			}
+			for _, data := range []string{`[1]`, `"x"`, `null`, `{`} {
+				if err := write(svc, &Record{ID: "co-2", Name: "ACME", Data: []byte(data)}); !errors.Is(err, ErrInvalidCompanyData) {
+					t.Errorf("data %s: expected ErrInvalidCompanyData, got %v", data, err)
+				}
 			}
 			if err := write(svc, &Record{ID: "co-2", Name: "ACME", Roles: Roles{" "}}); !errors.Is(err, ErrBlankRole) {
 				t.Errorf("expected ErrBlankRole, got %v", err)
@@ -319,13 +383,15 @@ func TestService_Writes(t *testing.T) {
 				t.Errorf("expected no store calls, got %d", st.calls)
 			}
 		})
-		t.Run(name+" store error", func(t *testing.T) {
-			st := newFakeStore()
-			st.err = ErrOUHandleConflict
-			if err := write(newService(st), &Record{ID: "co-2", Name: "ACME"}); !errors.Is(err, ErrOUHandleConflict) {
-				t.Errorf("expected the store's error, got %v", err)
-			}
-		})
+		for _, storeErr := range []error{ErrOUHandleConflict, ErrCompanyConflict, errStore} {
+			t.Run(name+" store error "+storeErr.Error(), func(t *testing.T) {
+				st := newFakeStore()
+				st.err = storeErr
+				if err := write(newService(st), &Record{ID: "co-2", Name: "ACME"}); !errors.Is(err, storeErr) {
+					t.Errorf("expected the store's error, got %v", err)
+				}
+			})
+		}
 	}
 }
 
