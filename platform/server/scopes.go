@@ -20,6 +20,7 @@ type Scopes struct {
 	WorkflowInject         string
 	ProfileRead            string
 	CompanyRead            string
+	CompanyWrite           string
 	StorageRead            string
 	StorageWrite           string
 	StorageInternalWrite   string
@@ -39,6 +40,7 @@ func DefaultScopes() Scopes {
 		WorkflowInject:         "workflow:inject",
 		ProfileRead:            "profile:read",
 		CompanyRead:            "company:read",
+		CompanyWrite:           "company:write",
 		StorageRead:            "storage:read",
 		StorageWrite:           "storage:write",
 		StorageInternalWrite:   "storage:internal-write",
@@ -61,6 +63,7 @@ func (s Scopes) Validate() error {
 		{"WorkflowInject", s.WorkflowInject},
 		{"ProfileRead", s.ProfileRead},
 		{"CompanyRead", s.CompanyRead},
+		{"CompanyWrite", s.CompanyWrite},
 		{"StorageRead", s.StorageRead},
 		{"StorageWrite", s.StorageWrite},
 		{"StorageInternalWrite", s.StorageInternalWrite},

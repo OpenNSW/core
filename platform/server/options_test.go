@@ -57,6 +57,7 @@ func TestOptions(t *testing.T) {
 		WithPaymentGateways(map[string]payment.Factory{"gw": func(func(any) error) (payment.Gateway, error) { return nil, nil }}),
 		WithPaymentRoutes(),
 		WithCompanyRoutes(),
+		WithCompanyWriteRoutes(),
 		WithCaseRoutes(),
 		WithClientFlowRoutes(varNames),
 		WithSharedCaseAttributes([]string{"applicant"}),
@@ -82,7 +83,7 @@ func TestOptions(t *testing.T) {
 	if len(o.paymentGateways) != 1 {
 		t.Fatalf("payment gateways not applied: gateways=%d", len(o.paymentGateways))
 	}
-	if !o.mountPaymentRoutes || !o.mountCompanyRoutes || !o.mountCaseRoutes || !o.mountClientFlowRoutes {
+	if !o.mountPaymentRoutes || !o.mountCompanyRoutes || !o.mountCompanyWrites || !o.mountCaseRoutes || !o.mountClientFlowRoutes {
 		t.Fatal("expected route mount flags to be enabled")
 	}
 	if o.clientFlowVarNames != varNames {

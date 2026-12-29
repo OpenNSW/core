@@ -56,13 +56,15 @@ func normalizeRoles(roles []string) (Roles, error) {
 	return out, nil
 }
 
-// CompanyFieldsUpdate carries optional updates to a company's mutable core fields, for use with
+// CompanyFieldsUpdate carries optional updates to a company's mutable fields, for use with
 // Service.UpdateCompanyFields. A nil field means "leave unchanged"; a non-nil field's value fully
 // replaces the current one.
 type CompanyFieldsUpdate struct {
 	Name     *string
 	OUHandle *string
 	Roles    *[]string
+	// Data, when non-nil, replaces the company's data. It must be a JSON object.
+	Data json.RawMessage
 }
 
 // ListFilter narrows the set returned by Service.ListCompanies. Nil fields mean "no filter".

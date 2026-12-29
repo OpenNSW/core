@@ -19,6 +19,7 @@ func TestDefaultScopes(t *testing.T) {
 		"WorkflowInject":         sc.WorkflowInject,
 		"ProfileRead":            sc.ProfileRead,
 		"CompanyRead":            sc.CompanyRead,
+		"CompanyWrite":           sc.CompanyWrite,
 		"StorageRead":            sc.StorageRead,
 		"StorageWrite":           sc.StorageWrite,
 		"StorageInternalWrite":   sc.StorageInternalWrite,
@@ -49,5 +50,11 @@ func TestScopes_Validate(t *testing.T) {
 	sc.StorageInternalWrite = "   "
 	if err := sc.Validate(); err == nil || !strings.Contains(err.Error(), "StorageInternalWrite") {
 		t.Fatalf("blank StorageInternalWrite Validate() = %v, want StorageInternalWrite error", err)
+	}
+
+	sc = DefaultScopes()
+	sc.CompanyWrite = ""
+	if err := sc.Validate(); err == nil || !strings.Contains(err.Error(), "CompanyWrite") {
+		t.Fatalf("empty CompanyWrite Validate() = %v, want CompanyWrite error", err)
 	}
 }
